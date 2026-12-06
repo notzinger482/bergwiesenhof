@@ -25,6 +25,7 @@ async function idbSet(key, val) {
     const tx = db.transaction(DB_STORE, 'readwrite');
     tx.objectStore(DB_STORE).put(val, key);
     tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error || new Error('Speichern abgebrochen (Speicher voll?)')); // 3.7.14: Abbruch (z. B. Speicher voll) meldet sich nur hier
   });
 }
 async function idbDel(key) {
@@ -33,6 +34,7 @@ async function idbDel(key) {
     const tx = db.transaction(DB_STORE, 'readwrite');
     tx.objectStore(DB_STORE).delete(key);
     tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error || new Error('Speichern abgebrochen (Speicher voll?)')); // 3.7.14: Abbruch (z. B. Speicher voll) meldet sich nur hier
   });
 }
 
@@ -188,16 +190,16 @@ function excelExport(S) {
   const best = sortNr(S.bestellungen);
   const B = {
     name: 'Bestellungen', cols: [
-      { h: 'Bestell-Nr.', typ: 'num', w: 10 }, { h: 'Eingang', typ: 'date', w: 11 }, { h: 'Tier', w: 14 }, { h: 'Name', w: 22 }, { h: 'Telefon', w: 15 }, { h: 'Mail', w: 22 }, { h: 'Bestellweg', w: 11 },
+      { h: 'Bestell-Nr.', typ: 'num', w: 10 }, { h: 'Nr. auf Zettel', w: 10 }, { h: 'Eingang', typ: 'date', w: 11 }, { h: 'Tier', w: 14 }, { h: 'Name', w: 22 }, { h: 'Telefon', w: 15 }, { h: 'Mail', w: 22 }, { h: 'Bestellweg', w: 11 },
       { h: 'Genusspakete', typ: 'num', w: 9 }, { h: 'davon vakuumiert', typ: 'num', w: 9 },
       ...S.artikel.map(a => ({ h: `${a.name} (${a.einheit === 'Stk' ? 'Stk' : 'kg'})`, typ: 'num', w: 10 })),
-      { h: 'Sonderwünsche', w: 30 }, { h: 'Schätzpreis', typ: 'eur', w: 11 }, { h: 'Endbetrag', typ: 'eur', w: 11 },
+      { h: 'Sonderwünsche', w: 30 }, { h: 'Schätzpreis', typ: 'eur', w: 11 }, { h: 'Bestellwert gewogen', typ: 'eur', w: 11 },
       { h: 'Status', w: 9 }, { h: 'Zahlung offen', w: 9 }, { h: 'abgeholt am', typ: 'date', w: 11 }, { h: 'Lagerort', w: 12 }, { h: 'Fach / Kiste', w: 10 }, { h: 'gepackt am', typ: 'date', w: 11 }, { h: 'Mengencheck', w: 22 }, { h: 'Notiz intern', w: 24 }, { h: 'Notiz zur Bestellung', w: 28 }, { h: 'Wunschtermin', typ: 'date', w: 11 }, { h: 'vakuumieren (Artikel)', w: 24 }, { h: 'Bestellung (Text)', w: 60 }
     ],
-    rows: best.map(o => [o.nr, o.eingang, istTerminWarte(o) ? tierText(S, o) : o.tier, o.name, o.tel, o.mail, o.weg, n(o.pakete), n(o.pakVak),
+    rows: best.map(o => [o.nr, nrText(o), o.eingang, istTerminWarte(o) ? tierText(S, o) : o.tier, o.name, o.tel, o.mail, o.weg, n(o.pakete), n(o.pakVak),
       ...S.artikel.map(a => { const q = qty(S, o, a.name); return q > 0 ? q : ''; }),
       sonderOf(S, o).map(s => sonderText(S, s)).join('; '), schaetzpreis(S, o), n(o.endbetrag),
-      o.status || 'offen', zahlungOffen(o) ? 'ja' : '', o.abgeholtAm || '', o.lagerOrt || '', lagerPlatzText(o), o.gepacktAm || '', mengencheck(S, o), o.notiz, o.packNotiz || '', o.wunsch, vakArtikel(S, o).join('; '), bestellText(S, o)])
+      o.status || 'offen', zahlungOffen(o) ? 'ja' : '', o.abgeholtAm || '', lagerOrtText(o.lagerOrt), lagerPlatzText(o), o.gepacktAm || '', mengencheck(S, o), o.notiz, o.packNotiz || '', o.wunsch, vakArtikel(S, o).join('; '), bestellText(S, o)])
   };
   const SW = { name: 'Sonderwünsche', cols: [{ h: 'Bestell-Nr.', typ: 'num' }, { h: 'Name', w: 22 }, { h: 'Tier' }, { h: 'Artikel', w: 20 }, { h: 'Menge', typ: 'num' }, { h: 'Einheit' }, { h: 'Wunsch / Vorgabe', w: 30 }], rows: [] };
   const PO = { name: 'Portionen', cols: [{ h: 'Bestell-Nr.', typ: 'num' }, { h: 'Name', w: 22 }, { h: 'Artikel', w: 20 }, { h: 'Anzahl', typ: 'num' }, { h: 'je Portion (g)', typ: 'num' }, { h: 'verpacken als', w: 18 }, { h: 'ergibt ca. kg', typ: 'num' }], rows: [] };
@@ -205,8 +207,8 @@ function excelExport(S) {
     for (const s of sonderOf(S, o)) { const a = art(S, s.art); SW.rows.push([o.nr, o.name, istTerminWarte(o) ? tierText(S, o) : o.tier, s.art, has(s.menge) ? num(s.menge) : '', a ? a.einheit : '', s.wunsch]); }
     for (const p of portionenOf(S, o)) PO.rows.push([o.nr, o.name, p.art, p.anzahl, p.g || '', p.text, p.kg || '']);
   }
-  const K = { name: 'Kunden', cols: [{ h: 'Kd-Nr.', typ: 'num' }, { h: 'Name', w: 24 }, { h: 'Telefon', w: 15 }, { h: 'Mail', w: 24 }, { h: 'Notiz', w: 30 }, { h: 'angelegt', typ: 'date' }, { h: 'Bestellungen', typ: 'num' }, { h: 'letzte Bestellung', typ: 'date' }, { h: 'Pakete gesamt', typ: 'num' }, { h: 'Summe Endbeträge', typ: 'eur' }],
-    rows: (idx => S.kunden.slice().sort((a, b) => a.nr - b.nr).map(k => { const st = kundenStat(S, k, idx); return [k.nr, k.name, k.tel, k.mail, k.notiz, k.angelegt || '', st.anzahl, kundeLetzte(S, k, idx), st.pakete, st.umsatz]; }))(bestellIndex(S)) };
+  const K = { name: 'Kunden', cols: [{ h: 'Kd-Nr.', typ: 'num' }, { h: 'Name', w: 24 }, { h: 'Telefon', w: 15 }, { h: 'Mail', w: 24 }, { h: 'Notiz', w: 30 }, { h: 'angelegt', typ: 'date' }, { h: 'Bestellungen', typ: 'num' }, { h: 'letzte Bestellung', typ: 'date' }, { h: 'Pakete gesamt', typ: 'num' }, { h: 'Umsatz (gewogen, sonst Schätzpreis)', typ: 'eur' }, { h: 'davon gewogen', typ: 'eur' }, { h: 'davon geschätzt', typ: 'eur' }, { h: 'noch nicht gewogen', typ: 'num' }],
+    rows: (idx => S.kunden.slice().sort((a, b) => a.nr - b.nr).map(k => { const st = kundenStat(S, k, idx); return [k.nr, k.name, k.tel, k.mail, k.notiz, k.angelegt || '', st.anzahl, kundeLetzte(S, k, idx), st.pakete, st.umsatz, st.endbetraege, st.schaetzTeil, st.ohneEnd]; }))(bestellIndex(S)) };
   const T = { name: 'Tiere', cols: [{ h: 'Tier', w: 14 }, { h: 'Ohrmarke / Notiz', w: 20 }, { h: 'Typ' }, { h: 'Schlachtgewicht', typ: 'num' }, { h: 'Schlachttermin', typ: 'date' }, { h: 'Abholtermin', typ: 'date' }, { h: 'SG für Rechnung', typ: 'num' }, { h: 'Paketgewicht ca.', typ: 'num' }, { h: 'bestellte Pakete', typ: 'num' }, { h: 'Pakete frei', typ: 'num' }, { h: 'Bestellungen', typ: 'num' }, { h: 'davon reicht nicht', typ: 'num' }, { h: 'Archiv seit', typ: 'date' }, { h: 'Statistik' }, { h: 'gewogen kg', typ: 'num' }, { h: 'gewogene Teile', typ: 'num' }, { h: 'Kommentar', w: 30 }],
     rows: S.tiere.map(t => { const i = tierInfo(S, t); const su = erfassungSumme(t, S); return [t.name, t.notiz, t.typ, n(t.sg), t.schlacht, t.abhol, i.sg, r2(i.paketKg), i.pakete, i.frei, i.anzahl, i.reichtNicht, t.archiv || '', zaehltStatistik(t, S) ? 'zählt' : t.ohneStatistik ? 'ausgeblendet' : 'nein', r2(su.kg), su.teile, t.kommentar || '']; }) };
   const AU = { name: 'Ausbeute gewogen', cols: [{ h: 'Tier', w: 14 }, { h: 'Typ' }, { h: 'Schlachtgewicht', typ: 'num' }, { h: 'Artikel', w: 20 }, { h: 'Teilstück', w: 28 }, { h: 'kg', typ: 'num' }, { h: 'für Bestell-Nr.', typ: 'num' }, { h: 'Zeit', w: 20 }],
@@ -255,7 +257,9 @@ async function autoSicherung(erzwingen, test) {
   try {
     autoMeta.letzterVersuch = Date.now();
     const body = test ? { k: a.k, test: true } : { k: a.k, inhalt: await sicherungInhalt(S) };
-    const r = await fetch(a.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
+    // 3.7.14: höchstens 90 s warten (schlechtes Netz) – sonst blieb die Sicherung „läuft schon“ hängen
+    const ac = typeof AbortController === 'function' ? new AbortController() : null, to = ac ? setTimeout(() => ac.abort(), 90000) : null;
+    let r; try { r = await fetch(a.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow', ...(ac ? { signal: ac.signal } : {}) }); } finally { if (to) clearTimeout(to); }
     const txt = await r.text();
     let j; try { j = JSON.parse(txt); } catch (e) { throw new Error('Antwort ist keine Sicherungsbestätigung – ist das Skript als Web-App „für jeden“ bereitgestellt?'); }
     if (!j.ok) throw new Error(j.fehler || 'unbekannter Fehler');

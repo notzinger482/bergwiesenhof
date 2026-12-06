@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.9';
+const APP_VERSION = '3.7.14';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -10,15 +10,22 @@ const inhalt = () => $('#inhalt');
 
 // ---------- Speichern ----------
 let speicherTimer = null, speicherFehler = false;
+async function jetztSchreiben() {
+  speicherTimer = null;
+  try { S.gespeichert = new Date().toISOString(); await idbSet('stand', JSON.stringify(S)); speicherFehler = false; kopfStatus(); }
+  catch (e) { speicherFehler = true; kopfStatus('SPEICHERN FEHLGESCHLAGEN', true); meldung('Speichern fehlgeschlagen: ' + e.message, true); }
+}
 function speichern() {
   statSigNeu(); // Statistik-Fingerabdruck nach jeder Änderung neu (seit 3.6)
   clearTimeout(speicherTimer);
   kopfStatus('speichert …');
-  speicherTimer = setTimeout(async () => {
-    try { S.gespeichert = new Date().toISOString(); await idbSet('stand', JSON.stringify(S)); speicherFehler = false; kopfStatus(); }
-    catch (e) { speicherFehler = true; kopfStatus('SPEICHERN FEHLGESCHLAGEN', true); meldung('Speichern fehlgeschlagen: ' + e.message, true); }
-  }, 250);
+  speicherTimer = setTimeout(jetztSchreiben, 250);
+  if (/^#\/einstellungen/.test(location.hash)) werteAuffrischen(S); // 3.7.14: Preise/Stückgewichte/Paket geändert → Bestellwerte neu
 }
+// 3.7.14: steht noch ein Speichern aus, sofort schreiben (App wird verlassen, ausgeblendet oder neu gestartet) – vorher konnte die letzte Änderung fehlen
+function speichernSofort() { if (speicherTimer) { clearTimeout(speicherTimer); return jetztSchreiben(); } return Promise.resolve(); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') speichernSofort(); });
+window.addEventListener('pagehide', () => { speichernSofort(); });
 function kopfStatus(txt, warn) {
   const el = $('#kopf .status');
   if (!el) return;
@@ -85,6 +92,7 @@ window.addEventListener('hashchange', async () => {
     ui.formDirty = false; location.hash = neu; return;
   }
   letzterHash = location.hash;
+  ui.abholSuche = ''; // 3.7.14: Abholen-Suche beim Seitenwechsel leeren (sonst wirkte die Liste später leer)
   render();
 });
 window.addEventListener('beforeunload', e => { if (ui.formDirty) { e.preventDefault(); e.returnValue = ''; } });
@@ -185,12 +193,14 @@ ui.globalActs = { neuverteilen: () => neuVerteilenDialog(false) };
 // ---------- Hilfen für Formulare ----------
 const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
 const tiereSortiert = () => S.tiere.filter(t => !t.archiv).sort((a, b) => (a.abhol || '9999').localeCompare(b.abhol || '9999') || a.name.localeCompare(b.name));
-function standardTier() {
-  if (ui.tierWahl && tier(S, ui.tierWahl)) return ui.tierWahl;
+// mitArchiv (seit 3.7.13): Schlachttag darf ein abgeschlossenes Tier mit noch nicht abgeholten/bezahlten Bestellungen zeigen (nur Abholliste)
+function standardTier(mitArchiv) {
+  if (ui.tierWahl && tier(S, ui.tierWahl) && (!tier(S, ui.tierWahl).archiv || (mitArchiv && archivTiereOffen(S).includes(tier(S, ui.tierWahl))))) return ui.tierWahl;
   const heute = todayISO();
   const t = tiereSortiert().find(t => t.abhol && t.abhol >= isoOf(new Date(Date.now() - 10 * 864e5)));
   const aktiv = tiereSortiert();
-  return t ? t.name : (aktiv[0] ? aktiv[0].name : '');
+  const ao = mitArchiv && !t && !aktiv.length ? archivTiereOffen(S)[0] : null;
+  return t ? t.name : (aktiv[0] ? aktiv[0].name : ao ? ao.name : '');
 }
 // Sortieren per Spaltenkopf (seit 3.5.3, Wunsch Nutzer): unabhängig von Suche/Filtern, erneutes Antippen dreht die Richtung
 const thSort = (st, k, t, cls = '') => `<th class="${cls} sortierbar" data-act="sort" data-k="${k}">${t}${st.k === k ? (st.d > 0 ? ' ▲' : ' ▼') : ''}</th>`;
@@ -219,7 +229,7 @@ function tierOptionen(gewaehlt, mitAuto, vorschlag) {
   let h = mitAuto ? opt('', `automatisch${vorschlag ? ' → ' + vorschlag : ''}`, !gewaehlt) : '';
   for (const t of tiereSortiert()) { const tp = topfTier(S, t.name); h += opt(t.name, `${t.name}${t.abhol ? ' – Abholung ' + fmtDate(t.abhol) : ''}${tp && tp.glieder ? ' (ein Topf: ' + tp.name + ')' : ''}`, gewaehlt === t.name); }
   // Abholtermine ohne Tier (seit 3.5): Bestellung auf den Termin, das Tier kommt später
-  for (const x of termine(S).filter(x => x.datum >= todayISO() && !terminTiere(S, x).length)) h += opt('termin:' + x.id, `Abholtermin ${fmtDate(x.datum)} – noch ohne Tier${x.notiz ? ' (' + x.notiz + ')' : ''}`, gewaehlt === 'termin:' + x.id);
+  for (const x of termine(S).filter(x => x.datum >= todayISO() && !terminTiere(S, x).length && !terminAbgearbeitet(S, x))) h += opt('termin:' + x.id, `Abholtermin ${fmtDate(x.datum)} – noch ohne Tier${x.notiz ? ' (' + x.notiz + ')' : ''}`, gewaehlt === 'termin:' + x.id);
   if (String(gewaehlt).startsWith('termin:') && !termine(S).some(x => 'termin:' + x.id === gewaehlt && x.datum >= todayISO() && !terminTiere(S, x).length)) { const x = terminById(S, gewaehlt.slice(7)); if (x) h += opt(gewaehlt, `Abholtermin ${fmtDate(x.datum)}`, true); }
   h += opt('Warteliste', 'Warteliste', gewaehlt === 'Warteliste');
   if (gewaehlt && gewaehlt !== 'Warteliste' && !String(gewaehlt).startsWith('termin:') && !tier(S, gewaehlt)) h += opt(gewaehlt, gewaehlt + ' (unbekannt)', true);
@@ -235,7 +245,7 @@ function viewStart() {
   const heute = todayISO();
   const offen = S.bestellungen.filter(o => (o.status || 'offen') === 'offen').length;
   const warte = S.bestellungen.filter(o => o.tier === 'Warteliste' && !istTerminWarte(o)).length;
-  const offeneTermine = termine(S).filter(x => x.datum >= heute && !terminTiere(S, x).length);
+  const offeneTermine = termine(S).filter(x => x.datum >= heute && !terminTiere(S, x).length && !terminAbgearbeitet(S, x));
   const kommende = tiereSortiert().filter(t => !t.abhol || t.abhol >= isoOf(new Date(Date.now() - 14 * 864e5)));
   const ls = letzteSicherungZeit();
   const tage = ls ? Math.floor((Date.now() - ls) / 864e5) : null;
@@ -258,7 +268,26 @@ function viewStart() {
     <div class="kachel"><div class="gross">${offen}</div><div class="klein">offene Bestellungen</div></div>
     <div class="kachel"><div class="gross">${warte}</div><div class="klein">auf der Warteliste</div></div>
     <div class="kachel"><div class="gross">${S.kunden.length}</div><div class="klein">Kunden</div></div>
+    ${nichtAbgeholt(S).length ? '<button class="btn haupt" data-act="abholenGehe" style="min-height:60px;font-size:19px;padding:0 24px">Abholen</button>' : ''}
     <a class="btn" href="#/vordrucke" style="min-height:60px">🖨 Vordrucke drucken</a></div>`;
+  // Abholen / Noch nicht abgeholt (seit 3.7.13, Wunsch Nutzer 28.11.): alle gepackten Bestellungen – auch von abgeschlossenen Tieren –,
+  // Suche nach Name oder Nr. → Lagerplatz, Nr., Wert gewogen (Richtwert für die Kasse); gelb nach x Tagen seit dem Packen (Einstellung)
+  const na = nichtAbgeholt(S);
+  if (na.length) {
+    const gelbT = abholGelbTage(S), nGelb = na.filter(o => abholUeberfaellig(S, o)).length;
+    const terminTxtO = o => { const t = tier(S, o.tier); return t && t.abhol ? fmtDate(t.abhol) + (t.archiv ? ' <span class="klein">(abgeschlossen)</span>' : '') : ''; };
+    h += `<div class="karte" id="abholkarte"><h3 style="margin-top:0">Abholen – noch nicht abgeholt <span class="marke blau">${na.length}</span>${nGelb ? ` <span class="marke gelb">${nGelb} seit ${gelbT} Tagen oder länger</span>` : ''}</h3>
+      <input class="feld" id="abholSuche" type="search" placeholder="Name oder Nr. eintippen" value="${esc(ui.abholSuche || '')}" style="max-width:420px;font-size:21px;margin-bottom:8px" autocomplete="off"> <span class="klein" id="abholTreffer"></span>
+      <div class="tabwrap"><table class="tab" id="abholTab"><thead><tr><th class="r">Nr.</th><th>Name</th><th>Lagerplatz</th><th class="r">Wert gewogen</th><th>Notiz</th><th>Abholtermin</th><th>gepackt</th><th></th></tr></thead><tbody>
+      ${na.map(o => { const gelb = abholUeberfaellig(S, o), tg = gepacktSeitTagen(o); return `<tr class="${gelb ? 'gelb' : ''}" data-nr="${o.nr}" data-such="${esc([nrText(o), o.nr, o.name].join(' ').toLowerCase())}">
+        <td class="r fett" style="font-size:20px"><a href="#/bestellung/${o.nr}">${esc(nrText(o))}</a></td><td class="fett" style="font-size:19px">${esc(o.name)}${o.tel ? `<div class="klein"><a href="tel:${esc(o.tel)}" data-act="anrufen">${esc(o.tel)}</a></div>` : ''}</td>
+        <td class="fett" style="font-size:20px">${esc(lagerText(o) || '–')}</td>
+        <td class="r fett" style="font-size:20px">${has(o.endbetrag) ? fmtEur(o.endbetrag) : `<span class="klein">ca.</span> ${fmtEur(schaetzpreis(S, o))}`}</td>
+        <td class="klein" style="max-width:260px">${o.packNotiz ? `<div class="packnotiz-k">${esc(o.packNotiz)}</div>` : ''}</td>
+        <td>${terminTxtO(o)}</td><td class="klein">${o.gepacktAm ? fmtDate(o.gepacktAm) + (tg ? ` <span class="${gelb ? 'warn' : ''}">(seit ${tg} Tag${tg === 1 ? '' : 'en'})</span>` : '') : ''}</td>
+        <td class="r"><button class="btn haupt" data-act="abgeholtNa" data-nr="${o.nr}">abgeholt …</button></td></tr>`; }).join('')}
+      </tbody></table></div><p class="klein" style="margin:6px 0 0">Nicht dabei? Dann ist die Bestellung noch nicht gepackt – unter Bestellungen suchen. „Wert gewogen“ = aus den Gewichten beim Kommissionieren (Richtwert für die Kasse), sonst „ca.“ Schätzpreis.</p></div>`;
+  }
   // Bezahlung offen: abgeholte Bestellungen, die noch nicht bezahlt sind
   const zo = offeneZahlungen(S);
   if (zo.length) {
@@ -270,7 +299,7 @@ function viewStart() {
       </tbody></table></div></div>`;
   }
   // Zusagen fehlen bei Terminen in den nächsten 21 Tagen
-  const ohneZusage = termine(S).filter(x => x.datum >= heute && x.datum <= isoOf(new Date(Date.now() + 21 * 864e5)) && !terminAbgeschlossen(S, x) && (!x.zusageSchlachter || !x.zusageMetzger) && (terminTiere(S, x).length || ordersOfTermin(S, x).length));
+  const ohneZusage = termine(S).filter(x => x.datum >= heute && x.datum <= isoOf(new Date(Date.now() + 21 * 864e5)) && !terminAbgearbeitet(S, x) && (!x.zusageSchlachter || !x.zusageMetzger) && (terminTiere(S, x).length || ordersOfTermin(S, x).length));
   if (ohneZusage.length) h += `<div class="hinweis"><b>Zusagen fehlen:</b> ${ohneZusage.map(x => `<a href="#/termin/${esc(x.id)}">${fmtDate(x.datum)}</a> – ${[!x.zusageSchlachter ? 'Schlachter' : '', !x.zusageMetzger ? 'Metzger' : ''].filter(Boolean).join(' und ')}`).join(' · ')}</div>`;
   if (ui.letzteNr) h += `<p class="klein">Zuletzt gespeichert: <a href="#/bestellung/${ui.letzteNr}">Bestellung Nr. ${esc(nrText(S.bestellungen.find(x => x.nr === ui.letzteNr) || { nr: ui.letzteNr }))}</a></p>`;
   if (offeneTermine.length) {
@@ -282,10 +311,22 @@ function viewStart() {
   if (!kommende.length) h += `<div class="karte">Noch keine Tiere angelegt. <a href="#/tier/neu">Tier anlegen</a></div>`;
   h += '<div class="raster">' + kommende.map(tierKarte).join('') + '</div>';
   inhalt().innerHTML = h;
-  ui.acts.sichern = async () => { if (S.settings.sicherungUrl) { const r = await autoSicherung(true); if (r.ok) { meldung('Sicherung in Google Drive abgelegt: ' + r.datei); render(); return; } meldung('Google-Drive-Sicherung fehlgeschlagen: ' + r.fehler, true); } sicherungErstellen(true); };
+  ui.acts.sichern = async () => { if (S.settings.sicherungUrl) { const r = await autoSicherung(true); if (r.ok) { meldung('Sicherung in Google Drive abgelegt: ' + r.datei); render(); return; } meldung('Google-Drive-Sicherung fehlgeschlagen: ' + (r.fehler || r.uebersprungen), true); } sicherungErstellen(true); };
   ui.acts.tier = el => gehe('#/schlachttag/menge?tier=' + encodeURIComponent(el.dataset.t));
   ui.acts.termin = el => gehe('#/termin/' + encodeURIComponent(el.dataset.id));
   ui.acts.zbest = el => gehe('#/bestellung/' + el.dataset.nr);
+  ui.acts.abholenGehe = () => { const k = $('#abholkarte'); if (k) { k.scrollIntoView({ block: 'start' }); const f = $('#abholSuche'); if (f) f.focus(); } };
+  ui.acts.abgeholtNa = async el => { const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return; if (await abholDialog(o)) { ui.abholSuche = ''; speichern(); meldung(`Nr. ${nrText(o)} abgeholt${o.zahlungOffen ? ' – Bezahlung offen' : ''}.`); render(); } };
+  const aSuch = $('#abholSuche');
+  if (aSuch) {
+    const filtern = () => {
+      const w = String(ui.abholSuche || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let n = 0; const trs = [...document.querySelectorAll('#abholTab tbody tr[data-nr]')];
+      for (const tr of trs) { const ok = w.every(x => /^\d+$/.test(x) ? tr.dataset.such.split(/[\s.\-–,/]+/).includes(x) : tr.dataset.such.includes(x)); tr.style.display = ok ? '' : 'none'; if (ok) n++; }
+      $('#abholTreffer').textContent = w.length ? `${n} von ${trs.length}` : '';
+    };
+    aSuch.addEventListener('input', () => { ui.abholSuche = aSuch.value; filtern(); }); filtern();
+  }
   ui.acts.anrufen = el => { location.href = el.getAttribute('href'); };
   ui.acts.zbezahlt = async el => {
     const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return;
@@ -428,7 +469,7 @@ function viewBestellung(nr, q, vorlage) {
           <div><div class="klein fett">davon vakuumiert (${fmtEur(vakPreisPaket(S, preislisteAm(S, preisDatum(S, o))))})</div><div class="stepper"><button data-act="step" data-f="pakVak" data-d="-1">−</button><input class="feld zahl" inputmode="numeric" data-in="kopf" data-f="pakVak" value="${num(o.pakVak) || ''}"><button data-act="step" data-f="pakVak" data-d="1">+</button></div></div>
         </div>
       </div>
-      <div class="karte"><label class="f ganz"><span class="fett">Notiz zur Bestellung</span> <span class="klein">– erscheint beim Kommissionieren und in der Packliste</span><textarea class="feld" rows="2" data-in="kopf" data-f="packNotiz" placeholder="z. B. „Steak in 2er-Packungen“, „holt Nachbar ab“">${esc(o.packNotiz || '')}</textarea></label>${kommVermerke(o).length ? `<div class="packnotiz" style="margin-top:10px"><span class="klein">Vermerke vom Kommissionieren (Abweichung zum Soll)</span><div>${kommVermerke(o).map(esc).join('<br>')}</div></div>` : ''}</div>
+      <div class="karte"><label class="f ganz"><span class="fett">Notiz zur Bestellung</span> <span class="klein">– erscheint beim Kommissionieren und in der Abholliste Lagerplatz</span><textarea class="feld" rows="2" data-in="kopf" data-f="packNotiz" placeholder="z. B. „Steak in 2er-Packungen“, „holt Nachbar ab“">${esc(o.packNotiz || '')}</textarea></label>${kommVermerke(o).length ? `<div class="packnotiz" style="margin-top:10px"><span class="klein">Vermerke vom Kommissionieren (Abweichung zum Soll)</span><div>${kommVermerke(o).map(esc).join('<br>')}</div></div>` : ''}</div>
       <div class="karte"><h3 style="margin-top:0">Sonderwünsche <span class="klein">– macht der Metzger separat</span></h3>
         <div class="klein" style="margin-bottom:6px">z. B. Hackfleisch 2000 g „besonders mager“ (bei Hackfleisch darunter auswählen: fettig zählt zur Hälfte als Siedfleisch, mager als Bugstück). Die Menge gehört trotzdem rechts mit in die Bestellung. Nur den Wunsch eintragen, keine Gründe wie Krankheiten.</div>
         <div id="sonderliste">${sonderRows()}</div>
@@ -697,6 +738,26 @@ async function bestellungSpeichern(o) {
   }
   o.pakete = num(o.pakete); o.pakVak = num(o.pakVak);
   if (!o.eingang) o.eingang = todayISO();
+  // Artikel geändert, nachdem schon gepackt/abgeholt war (seit 3.7.11, Wunsch Nutzer 27.11.: Tafelspitz aufgeschrieben, Kundin wollte Siedfleisch):
+  // Gewogenes der geänderten Artikel verwerfen (sonst zählt es falsch in der Ausbeute-Statistik); Bestellwert rechnet sich seit 3.7.13 aus den Gewichten neu
+  let kommWeg = null, artGeaendert = !alt0;
+  if (alt0) artGeaendert = S.artikel.some(a => Math.abs(qty(S, alt0, a.name) - qty(S, o, a.name)) > 1e-6) || num(alt0.pakete) !== num(o.pakete) || num(alt0.pakVak) !== num(o.pakVak);
+  if (alt0 && (alt0.status || 'offen') !== 'offen' && (o.status || 'offen') !== 'offen') {
+    const anders = S.artikel.map(a => a.name).filter(n => Math.abs(qty(S, alt0, n) - qty(S, o, n)) > 1e-6);
+    const gew = [...new Set(Object.values(o.komm || {}).map(e => e && e.art).filter(n => n && anders.includes(n)))];
+    const neuArt = anders.filter(n => !(qty(S, alt0, n) > 0) && qty(S, o, n) > 0), wegArt = anders.filter(n => qty(S, alt0, n) > 0 && !(qty(S, o, n) > 0));
+    const geaendert = anders.filter(n => !neuArt.includes(n) && !wegArt.includes(n));
+    if (anders.length) {
+      const zeile = (t, l) => l.length ? `<tr><td>${t}</td><td class="fett">${esc(l.join(', '))}</td></tr>` : '';
+      const { k, werte } = await dialogFelder(`Nr. ${nrText(o)} – Artikel geändert`, `<p>Die Bestellung ist schon <b>${esc(alt0.status)}</b>.</p>
+        <table class="doc-kv">${zeile('entfernt', wegArt)}${zeile('neu', neuArt)}${zeile('Menge geändert', geaendert)}</table>
+        ${gew.length ? `<p>Schon gewogen/abgehakt: <b>${esc(gew.join(', '))}</b> – diese Zeilen verwerfen? Sonst zählen sie in der Ausbeute-Statistik, als wäre die alte Menge rausgegangen.</p>` : ''}
+        <p class="klein" style="margin-top:8px">Der Bestellwert wird aus den Gewichten beim Kommissionieren neu gerechnet – Schätzpreis vorher ${fmtEur(schaetzpreis(S, Object.assign({}, alt0, { preisFest: null })))}, jetzt ca. ${fmtEur(schaetzpreis(S, Object.assign({}, o, { preisFest: null })))}.</p>`,
+        [{ k: 'x', t: 'Zurück' }].concat(gew.length ? [{ k: 'ok', t: 'Speichern, Gewogenes verwerfen', cls: 'rot' }, { k: 'behalten', t: 'Speichern, Gewogenes behalten', cls: 'haupt' }] : [{ k: 'ok', t: 'Speichern', cls: 'haupt' }]));
+      if (k !== 'ok' && k !== 'behalten') return;
+      if (k === 'ok' && gew.length) kommWeg = gew;
+    }
+  }
   let auto = false;
   if (!o.tier) { zielSetzen(o, terminAuto(S, o.wunsch)); auto = true; }
   if (o.tier !== 'Warteliste') delete o.termin;
@@ -721,21 +782,32 @@ async function bestellungSpeichern(o) {
     if (S.bestellungen[i].tier !== o.tier || (S.bestellungen[i].termin || '') !== (o.termin || '')) o.rang = nextRang(S);
     S.bestellungen[i] = o;
   }
+  if (kommWeg) kommEntfernen(S, o, kommWeg);
+  // 3.7.14: Artikel geändert → ein alter, von Hand eingetragener Endbetrag passt nicht mehr und wird durch den gewogenen Wert ersetzt;
+  // bei „abgeholt“ ohne Artikeländerung bleibt der Wert stehen (z. B. nur Telefonnummer geändert)
+  if (artGeaendert && has(o.endbetrag) && !o.endAuto) o.endbetrag = null;
+  wertAktualisieren(S, o, artGeaendert || !!kommWeg || (alt0 && (alt0.status || 'offen') !== (o.status || 'offen'))); // seit 3.7.13: Bestellwert aus den Gewichten (keine Handeingabe)
   // bewusst überbelegt: gilt nur für das Tier, bei dem es entschieden wurde, und nur solange es nicht reicht
   if (o.ueberbelegt) { const fdS = passtAufZiel(S, o, zielVon(o)); if (!fdS || fdS.ok) delete o.ueberbelegt; }
   // Bezahlung: nur bei „abgeholt“ (Haken „Bezahlung offen“ im Formular)
   if ((o.status || 'offen') === 'abgeholt') { o.abgeholtAm = o.abgeholtAm || todayISO(); const zc = $('#zahloffen'); if (zc) o.zahlungOffen = zc.checked; }
   else { delete o.abgeholtAm; delete o.zahlungOffen; }
   // zurück auf „offen“: Lagerplatz wie in der Packliste löschen (seit 3.4.1, vorher blieb er stehen)
-  if ((o.status || 'offen') === 'offen') { o.lagerOrt = ''; o.lagerPlatz = ''; o.gepacktAm = null; }
+  if ((o.status || 'offen') === 'offen') { o.lagerOrt = ''; o.lagerPlatz = ''; o.gepacktAm = null; delete o.fehltBeimPacken; }
+  // 3.7.14: wie in der Abholliste – „direkt ausgeliefert“ gilt nur bei abgeholt; gepackt bekommt ein Datum (für „gelb nach x Tagen“)
+  if ((o.status || 'offen') !== 'abgeholt') { delete o.direkt; delete o.ohneKisten; }
+  if ((o.status || 'offen') === 'gepackt' && !o.gepacktAm) o.gepacktAm = todayISO();
   // Schätzpreis abgeholter/archivierter Bestellungen festhalten (bei Änderung neu berechnet), sonst mit der Preisliste am Abholtermin
-  if (preisBleibtFest(S, o)) preisFestsetzen(S, o); else delete o.preisFest;
+  // 3.7.14: fester Preis abgeholter/archivierter Bestellungen nur bei Artikel- oder Statusänderung neu (nicht z. B. bei geänderter Telefonnummer)
+  if (preisBleibtFest(S, o)) { if (artGeaendert || !has(o.preisFest) || !alt0 || (alt0.status || 'offen') !== (o.status || 'offen')) preisFestsetzen(S, o); } else delete o.preisFest;
   const kundeNeu = kundePflegen(S, o.name, o.tel, o.mail, o.eingang);
   terminBinden(S); // Sicherheitsnetz (seit 3.6): keine Bestellung bleibt ohne Tier an einem Termin mit Tier
   // Teilbestellung: Rest als eigene Bestellung „Nr-2“ auf den späteren Termin, dort gleich prüfen
   let restO = null;
   if (teilung) {
+    const wegT = Object.keys(teilung.mengen || {}).filter(k => num(teilung.mengen[k]) > 0);
     restO = bestellungTeilen(S, o, teilung.mengen, teilung.teil);
+    if (restO) { if (o.komm) kommEntfernen(S, o, wegT); if (wegT.includes(HACK)) delete o.hackOk; if (wegT.some(n => ORGANE.includes(n))) delete o.innOk; wertAktualisieren(S, o, true); wertAktualisieren(S, restO, true); }
     if (restO) await terminVollDialog(restO, true);
   }
   speichern();
@@ -819,8 +891,9 @@ function viewKunden() {
     const ks = sortiere(S.kunden.filter(k => !q || k.name.toLowerCase().includes(q) || (k.tel || '').includes(q)), SK, (k, f) => f === 'nr' ? num(k.nr) : f === 'name' ? k.name || '' : f === 'tel' ? k.tel || '' : f === 'mail' ? k.mail || ''
       : f === 'anzahl' ? stat.get(k).anzahl : f === 'letzte' ? kundeLetzte(S, k, idx) || '' : f === 'pakete' ? num(stat.get(k).pakete) : f === 'umsatz' ? num(stat.get(k).umsatz) : '');
     $('#liste').innerHTML = !ks.length ? '<div class="karte">Keine Kunden gefunden. Neue Kunden entstehen automatisch beim Speichern einer Bestellung.</div>' :
-      `<div class="tabwrap"><table class="tab"><thead><tr>${thSort(SK, 'nr', 'Kd-Nr.', 'r')}${thSort(SK, 'name', 'Name')}${thSort(SK, 'tel', 'Telefon')}${thSort(SK, 'mail', 'Mail')}${thSort(SK, 'anzahl', 'Bestellungen', 'r')}${thSort(SK, 'letzte', 'letzte')}${thSort(SK, 'pakete', 'Pakete', 'r')}${thSort(SK, 'umsatz', 'Summe Endbeträge', 'r')}</tr></thead><tbody>` +
-      ks.map(k => { const s = stat.get(k); return `<tr class="klick" data-act="oeffnen" data-nr="${k.nr}"><td class="r">${k.nr}</td><td class="fett">${esc(k.name)}</td><td>${esc(k.tel)}</td><td>${esc(k.mail)}</td><td class="r">${s.anzahl}</td><td>${fmtDate(kundeLetzte(S, k, idx))}</td><td class="r">${s.pakete || ''}</td><td class="r">${s.umsatz ? fmtEur(s.umsatz) : ''}</td></tr>`; }).join('') + '</tbody></table></div>';
+      `<div class="tabwrap"><table class="tab"><thead><tr>${thSort(SK, 'nr', 'Kd-Nr.', 'r')}${thSort(SK, 'name', 'Name')}${thSort(SK, 'tel', 'Telefon')}${thSort(SK, 'mail', 'Mail')}${thSort(SK, 'anzahl', 'Bestellungen', 'r')}${thSort(SK, 'letzte', 'letzte')}${thSort(SK, 'pakete', 'Pakete', 'r')}${thSort(SK, 'umsatz', 'Umsatz', 'r')}</tr></thead><tbody>` +
+      ks.map(k => { const s = stat.get(k); return `<tr class="klick" data-act="oeffnen" data-nr="${k.nr}"><td class="r">${k.nr}</td><td class="fett">${esc(k.name)}</td><td>${esc(k.tel)}</td><td>${esc(k.mail)}</td><td class="r">${s.anzahl}</td><td>${fmtDate(kundeLetzte(S, k, idx))}</td><td class="r">${s.pakete || ''}</td><td class="r"${s.schaetzTeil ? ` title="davon ${fmtEur(s.schaetzTeil)} geschätzt (${s.ohneEnd} ohne Endbetrag)"` : ''}>${s.umsatz ? (s.schaetzTeil ? 'ca. ' : '') + fmtEur(s.umsatz) : ''}</td></tr>`; }).join('') + '</tbody></table></div>' +
+      '<p class="klein" style="margin-top:6px">Umsatz = Bestellwert aus den Gewichten beim Kommissionieren (ältere: eingetragener Endbetrag); Bestellungen ohne gewogenen Wert zählen mit dem Schätzpreis (dann „ca.“).</p>';
   };
   inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">Kunden</h1><a class="btn" href="#/kunde/neu">+ Kunde anlegen</a></div>
     <div class="suchzeile"><input class="feld" type="search" placeholder="Suchen: Name oder Telefon" data-in="q" value="${esc(ui.kfilter)}"></div><div id="liste"></div>`;
@@ -845,7 +918,7 @@ function viewKunde(id) {
         <span class="klein">Nur was für Bestellung und Abholung wichtig ist. <b>Keine Gesundheitsangaben</b> (Allergien, Krankheiten) und nichts Privates.</span></label></div>
       <div class="knopfleiste" style="margin-top:14px"><button class="btn haupt" data-act="speichern">Speichern</button>${neu ? '' : `<a class="btn" href="#/neu?kunde=${k.nr}">+ Neue Bestellung</a>`}${!neu && !os.length ? '<button class="btn rot" data-act="loeschen">Löschen</button>' : ''}${!neu && os.length ? '<button class="btn rot" data-act="anonym">Anonymisieren …</button>' : ''}</div>
       ${neu ? '' : `<p class="klein" style="margin-top:10px">Angelegt: ${fmtDate(k.angelegt) || '–'} · letzte Bestellung: ${fmtDate(kundeLetzte(S, k)) || '–'}</p>`}</div>
-    <div>${neu ? '' : `<div class="karte"><b>${st.anzahl}</b> Bestellungen · <b>${st.pakete}</b> Genusspakete · Summe Endbeträge <b>${fmtEur(st.umsatz)}</b></div>
+    <div>${neu ? '' : `<div class="karte"><b>${st.anzahl}</b> Bestellungen · <b>${st.pakete}</b> Genusspakete · Umsatz <b>${st.schaetzTeil ? 'ca. ' : ''}${fmtEur(st.umsatz)}</b>${st.schaetzTeil ? `<div class="klein">gewogen ${fmtEur(st.endbetraege)} + geschätzt ${fmtEur(st.schaetzTeil)} (${st.ohneEnd} ${st.ohneEnd === 1 ? 'Bestellung' : 'Bestellungen'} noch nicht gewogen)</div>` : ''}</div>
       <div class="tabwrap"><table class="tab"><thead><tr><th class="r">Nr.</th><th>Eingang</th><th>Tier</th><th>Bestellung</th><th>Status</th></tr></thead><tbody>${os.map(o => `<tr class="klick" data-act="best" data-nr="${o.nr}"><td class="r">${nrText(o)}</td><td>${fmtDate(o.eingang)}</td><td>${esc(o.tier)}</td><td class="klein">${esc(kurzText(o))}</td><td>${statusMarke(o.status)}${zahlMarke(o)}</td></tr>`).join('') || '<tr><td colspan="5" class="klein">noch keine Bestellungen</td></tr>'}</tbody></table></div>`}</div></div>`;
   ui.ins.k = el => { k[el.dataset.f] = el.value; };
   ui.acts.best = el => gehe('#/bestellung/' + el.dataset.nr);
@@ -1021,7 +1094,13 @@ function tierBestellListe(name) {
 // =====================================================================
 //  Bestellung teilen
 // =====================================================================
-async function teilenDialog(nr) {
+// Ziele zum Teilen/Verschieben: alle offenen Abholtermine außer dem jetzigen. Beim Kommissionieren (komm) auch Termine,
+// für die schon Kisten eingetragen sind (von Hand ist das erlaubt) – sonst wie bisher nur Termine ohne Kisten.
+function teilZielOptionen(o, zielStd, komm) {
+  const xJ = zielTermin(S, zielVon(o));
+  return terminZiele(S).filter(z => (komm || !z.fest) && (!xJ || z.x.id !== xJ.id)).map(z => opt(z.ziel, zielText(S, z.ziel) + (z.fest ? ' – Kisten schon gefüllt' : ''), z.ziel === zielStd)).join('') + opt('Warteliste', 'Warteliste', zielStd === 'Warteliste');
+}
+async function teilenDialog(nr, komm) {
   const o = S.bestellungen.find(x => x.nr === nr);
   const zeilen = teilZeilen(S, o);
   if (!zeilen.length) return meldung(num(o.pakete) > 0 ? 'Nichts zum Verschieben – Genusspakete bleiben immer bei diesem Tier.' : 'Die Bestellung enthält nichts zum Verschieben.', true);
@@ -1030,14 +1109,15 @@ async function teilenDialog(nr) {
   // Ziel: nächstes Tier nach dem jetzigen, sonst Warteliste
   // Ziel (seit 3.5): der nächste spätere Abholtermin, sonst Warteliste
   const zielStd = naechsterTermin(S, zielVon(o)) || 'Warteliste';
-  const start = teilVorschlag(S, o, hatFehl ? 'fehl' : 20);
+  const start = teilVorschlag(S, o, hatFehl ? 'fehl' : komm ? 0 : 20);
+  const gewogen = komm ? Object.values(o.komm || {}).filter(e => e && e.art) : [];
   const html = `<p>Bestellung Nr. ${nrText(o)} – <b>${esc(o.name)}</b> (jetzt: ${esc(zielText(S, zielVon(o)))}). Die eingetragenen Mengen kommen in eine <b>neue Bestellung Nr. ${esc(String(o.teilVon || o.nr))}-…</b> auf den gewählten Termin, der Rest bleibt hier.</p>
     ${hatFehl ? `<p class="warn">Reicht nicht: ${Object.entries(fehl).map(([k, v]) => `${esc(k)} ${fmtNum(v, 1)} kg`).join(', ')}</p>` : '<p class="ok">Mengencheck ist ok – Teilen ist trotzdem möglich.</p>'}
-    <label class="f" style="margin-bottom:10px">verschieben zu<select class="feld" id="tzziel">${(() => { const xJ = zielTermin(S, zielVon(o)); return terminZiele(S).filter(z => !z.fest && (!xJ || z.x.id !== xJ.id)).map(z => opt(z.ziel, zielText(S, z.ziel), z.ziel === zielStd)).join(''); })()}${opt('Warteliste', 'Warteliste', zielStd === 'Warteliste')}</select></label>
+    <label class="f" style="margin-bottom:10px">verschieben zu<select class="feld" id="tzziel">${teilZielOptionen(o, zielStd, komm)}</select></label>
     <div class="knopfleiste" style="margin-bottom:8px">${hatFehl ? '<button class="btn klein" data-p="fehl">nur Fehlmenge</button>' : ''}<button class="btn klein" data-p="20">20 %</button><button class="btn klein" data-p="40">40 %</button><button class="btn klein" data-p="50">50 %</button><button class="btn klein" data-p="0">nichts</button></div>
     <table class="tab"><thead><tr><th>Artikel</th><th class="r">bestellt</th><th class="r">verschieben</th><th></th><th class="r">bleibt</th></tr></thead><tbody>
     ${zeilen.map(r => `<tr data-row="${esc(r.key)}"><td>${esc(r.text)}</td><td class="r">${fmtNum(r.bestellt, 3)}${r.max < r.bestellt ? `<div class="klein">max. ${fmtNum(r.max, 3)}</div>` : ''}${r.sonderRest ? `<div class="klein">${esc(r.sonderRest)}</div>` : ''}</td><td style="width:110px"><input class="feld zahl tz" inputmode="decimal" data-key="${esc(r.key)}" value="${fmtIn(start[r.key] || 0, 3)}"></td><td class="klein">${esc(r.einheit)}</td><td class="r tzb"></td></tr>`).join('')}
-    </tbody></table><p class="klein">${num(o.pakete) > 0 ? `<b>${fmtNum(o.pakete)} ${num(o.pakete) > 1 ? 'Genusspakete bleiben' : 'Genusspaket bleibt'} bei ${esc(o.tier)}</b> – Pakete sind nicht teilbar und haben Vorrang. ` : ''}Stück, Beutel und Portionen werden auf ganze Zahlen gerundet, kg auf 0,1 kg. Sonderwünsche bleiben bei der ursprünglichen Bestellung.</p>`;
+    </tbody></table><p class="klein">${num(o.pakete) > 0 ? `<b>${fmtNum(o.pakete)} ${num(o.pakete) > 1 ? 'Genusspakete bleiben' : 'Genusspaket bleibt'} bei ${esc(o.tier)}</b> – Pakete sind nicht teilbar und haben Vorrang. ` : ''}Stück, Beutel und Portionen werden auf ganze Zahlen gerundet, kg auf 0,1 kg. Sonderwünsche bleiben bei der ursprünglichen Bestellung.</p>${gewogen.length ? `<p class="hinweis klein">Schon gewogen/abgehakt: ${esc([...new Set(gewogen.map(e => e.art))].join(', '))}. Wird von einem dieser Artikel etwas verschoben, gilt seine Zeile wieder als offen (neu wiegen).</p>` : ''}`;
   const d = $('#dialog');
   let werte = null, ziel = zielStd;
   const bleibt = () => $$('#dialog tbody tr').forEach(tr => {
@@ -1061,13 +1141,37 @@ async function teilenDialog(nr) {
   if (k !== 'ok' || !werte) return;
   if (!teilBleibtEtwas(S, o, werte)) { // seit 3.6: keine leere Bestellung zurücklassen
     if (!(await frage('Ganze Bestellung verschieben', `Es bliebe nichts in Nr. ${esc(nrText(o))}. Die <b>ganze Bestellung</b> auf <b>${esc(zielText(S, ziel))}</b> verschieben (Nummer bleibt)?`, 'Ganz verschieben', 'Abbrechen'))) return;
-    zielSetzen(o, ziel); o.rang = nextRang(S); delete o.ueberbelegt; if (!preisBleibtFest(S, o)) delete o.preisFest; terminBinden(S); speichern();
-    meldung(`Nr. ${nrText(o)} ist jetzt bei ${zielText(S, zielVon(o))}.`); ui.formDirty = false; render(); return;
+    bestellungVerschieben(S, o, ziel); speichern();
+    meldung(`Nr. ${nrText(o)} ist jetzt bei ${zielText(S, zielVon(o))}.`); ui.formDirty = false; if (komm) return 'weg'; render(); return;
   }
+  // 3.7.14: auch beim Teilen aus dem Formular Gewogenes der verschobenen Artikel verwerfen und den Bestellwert neu rechnen (vorher blieb er zu hoch)
+  const verschoben = teilZeilen(S, o).filter(r => teilRunden(r, werte[r.key]) > 0).map(r => r.key);
   const neu = bestellungTeilen(S, o, werte, ziel);
   if (!neu) return meldung('Nichts zum Verschieben eingetragen.', true);
+  if (verschoben.length) kommEntfernen(S, o, verschoben);
+  wertAktualisieren(S, o, true); wertAktualisieren(S, neu, true);
+  // 3.7.13: Teil des Hacks/der Innereien verschoben → fertig verpackter Beutel passt nicht mehr, Häkchen auf dem Zettel zurücksetzen
+  if (verschoben.includes(HACK)) delete o.hackOk;
+  if (verschoben.some(n => ORGANE.includes(n))) delete o.innOk;
   speichern();
   const c1 = mengencheck(S, o), c2 = mengencheck(S, neu);
   await dialog('Bestellung geteilt', `<p>Nr. ${esc(nrText(o))} bleibt bei <b>${esc(zielText(S, zielVon(o)))}</b> – Mengencheck: <b>${esc(c1 || '–')}</b><br>Neu: <b>Nr. ${esc(nrText(neu))}</b> bei <b>${esc(tierText(S, neu))}</b> – Mengencheck: <b>${esc(c2 || '–')}</b></p><p class="klein">Beide Bestellungen sind miteinander vermerkt (Notiz).</p>`);
   ui.formDirty = false; render();
+}
+// Ganze Bestellung auf einen anderen Abholtermin (seit 3.7.11, Wunsch Nutzer 27.11.: beim Kommissionieren „bei Bedarf schieben“)
+async function verschiebenDialog(nr) {
+  const o = S.bestellungen.find(x => x.nr === nr); if (!o) return;
+  if ((o.status || 'offen') !== 'offen') return meldung('Nur offene Bestellungen lassen sich verschieben – bitte zuerst auf „offen“ setzen.', true);
+  const zielStd = naechsterTermin(S, zielVon(o)) || 'Warteliste';
+  const gew = Object.keys(o.komm || {}).length;
+  const { k, werte } = await dialogFelder(`Nr. ${nrText(o)} verschieben`, `<p>Ganze Bestellung Nr. ${esc(nrText(o))} – <b>${esc(o.name)}</b>${o.tel ? ' (' + esc(o.tel) + ')' : ''} (jetzt: ${esc(zielText(S, zielVon(o)))}) auf einen anderen Abholtermin legen. Nummer, Genusspakete und Sonderwünsche gehen mit.</p>
+    <label class="f" style="margin-bottom:10px">verschieben zu<select class="feld" id="vzziel" data-f="ziel">${teilZielOptionen(o, zielStd, true)}</select></label>
+    ${gew ? `<p class="hinweis klein">${gew} ${gew === 1 ? 'Zeile ist' : 'Zeilen sind'} schon gewogen/abgehakt – das wird verworfen; die Ware geht zurück in die Kisten bzw. an den Hofladen-Rest.</p>` : ''}
+    <p class="klein">Mit dem Kunden geklärt? Die Kisten hier rechnen danach ohne diese Bestellung.</p>`, [{ k: 'x', t: 'Abbrechen' }, { k: 'ok', t: 'Verschieben', cls: 'haupt' }]);
+  if (k !== 'ok') return;
+  const ziel = (werte && werte.vzziel) || ($('#vzziel') || {}).value || zielStd;
+  bestellungVerschieben(S, o, ziel); speichern();
+  const c = mengencheck(S, o);
+  meldung(`Nr. ${nrText(o)} ist jetzt bei ${zielText(S, zielVon(o))}${c ? ' – Mengencheck: ' + c : ''}.`);
+  return 'weg';
 }

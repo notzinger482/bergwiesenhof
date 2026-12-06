@@ -86,6 +86,7 @@ textarea.feld { min-height: 70px; }
 .tab tr.klick { cursor: pointer; }
 .tab tr.klick:active { background: var(--gruen-h); }
 .tab tr.rot td { background: #fff1f1; }
+.tab tr.gelb td { background: var(--gelb-h); }
 .tab tr.grau td { color: #999; }
 .tab .r, .tab th.r { text-align: right; }
 .tabwrap { overflow-x: auto; border: 1px solid var(--linie); border-radius: var(--r); background: #fff; }
