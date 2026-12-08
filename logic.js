@@ -123,6 +123,11 @@ const bratenTeileKg = (S, typ) => bratenTeile(S).reduce((s, x) => s + num(x.stue
 // Schulter-Anteil (Bug, falsches Filet) am Braten – darf bei Bedarf ins Hack
 // Gulasch-Reserve (seit 3.7.11, Wunsch Nutzer 27.11.): Braten-Teilstücke mit Haken „bei Bedarf ins Gulasch“ (x.gulasch)
 const gulAnteilVon = (S, typ, nurBug) => { const g = bratenTeileKg(S, typ); return g > 0 ? bratenTeile(S).filter(x => x.gulasch && (nurBug === undefined || !!x.bug === nurBug)).reduce((s, x) => s + num(x.stueck) * teilKg(x, typ, S), 0) / g : 0; };
+// Unterschale zu Rouladen (seit 3.7.18, Wunsch Nutzer 09.12.): Haken im Metzgerauftrag je Abholgruppe (an allen Tieren des Topfs).
+// Reichen die Rouladen (Oberschale) nicht, wird so viel Unterschale zu Rouladen geschnitten, wie fehlt – nur Braten, der nicht bestellt ist.
+const ROUL = 'Rouladen', US_TEIL = 'Unterschale';
+function usRouladen(S, t) { const t0 = t && t.glieder ? tier(S, t.glieder[0]) : t; return !!(t0 && t0.usRouladen); }
+function usRouladenSetzen(S, tierName, wert) { const T = topfTier(S, tierName); if (!T) return; for (const n of T.glieder || [T.name]) { const x = tier(S, n); if (!x) continue; if (wert) x.usRouladen = true; else delete x.usRouladen; } }
 const bugAnteilVon = (S, typ) => { const g = bratenTeileKg(S, typ); return g > 0 ? bratenTeile(S).filter(x => x.bug).reduce((s, x) => s + num(x.stueck) * teilKg(x, typ, S), 0) / g : (has(S.settings.bugAnteilBraten) ? num(S.settings.bugAnteilBraten) : 0.5); };
 // Referenzspannen (Anteil am Schlachtgewicht, Stückgewicht) – nur zur Prüfung beim Eintragen
 const ausserhalb = (v, min, max) => has(min) && has(max) && num(max) > 0 && (v < num(min) - 1e-6 || v > num(max) + 1e-6);
@@ -169,6 +174,7 @@ function umleitung(t, S) {
     // seit 3.7.11: Braten, der zu Gulasch wurde, wurde als Gulasch gewogen → beim Braten dazu, beim Gulasch ab
     if (num(b.braten.ausWade) > 0) { u[BEIN] = r2(b.braten.ausWade * f); u[BRATEN] = r2((u[BRATEN] || 0) - b.braten.ausWade * wadeFleisch(S) * f); }
     if (num(b.gul.ausBraten) > 0) { u[BRATEN] = r2((u[BRATEN] || 0) + b.gul.ausBraten * f); u[GULASCH] = -r2(b.gul.ausBraten * f); }
+    if (num(b.braten.zuRouladen) > 0) { u[BRATEN] = r2((u[BRATEN] || 0) + b.braten.zuRouladen * f); u[ROUL] = -r2(b.braten.zuRouladen * f); } // seit 3.7.18
     return u;
   } catch (e) { return {}; }
 }
@@ -835,6 +841,14 @@ function fleischBilanz(S, t, ords) {
   const gulKeuleKg = braten.ausbeute * gulAnteilVon(S, t.typ, false), gulBugKg = braten.ausbeute * gulAnteilVon(S, t.typ, true);
   gul.reserve = Math.max(0, Math.min(gulKeuleKg + gulBugKg, braten.ausbeute - braten.bestellt));
   let gulFrei = gul.reserve, gulKeuleFrei = gulKeuleKg, gulBugFrei = gulBugKg, gulAusKeule = 0, gulAusBug = 0;
+  // Unterschale-Reserve für Rouladen (seit 3.7.18): Gewicht der Unterschale ohne Sonderwünsche aus der Unterschale; Gulasch und Rouladen
+  // teilen sich den nicht bestellten Braten (bratenFrei), damit nichts doppelt vergeben wird
+  let bratenFrei = Math.max(0, braten.ausbeute - braten.bestellt), usFrei = 0, roulAusUs = 0;
+  const usX = bratenTeile(S).find(x => sameText(x.name, US_TEIL) && !x.bug), gBrT = bratenTeileKg(S, t.typ);
+  if (usRouladen(S, t) && usX && gBrT > 0 && art(S, ROUL)) {
+    const usSonder = ords.reduce((s0, o) => s0 + sonderMetzger(S, o).filter(s => s.art === BRATEN && s.teil && sameText(s.teil, US_TEIL)).reduce((a, s) => a + num(s.menge), 0), 0);
+    usFrei = Math.max(0, Math.min(braten.ausbeute * num(usX.stueck) * teilKg(usX, t.typ, S) / gBrT - usSonder, bratenFrei));
+  }
   // Töpfe nach Abzug der Paket-Anteile
   const topf = {};
   for (const a of ausbeuteArtikel(S)) topf[a.name] = yieldArt(S, t, a.name) - pak * paketKgArt(S, a.name);
@@ -849,7 +863,7 @@ function fleischBilanz(S, t, ords) {
   const pakFehlt = {};
   for (const a of ausbeuteArtikel(S)) {
     const pk = paketKgArt(S, a.name); if (!(pk > 0)) continue;
-    const y = yieldArt(S, t, a.name) + (a.name === HACK ? yieldArt(S, t, GULASCH) + braten.bugKg + sied.reserve : 0);
+    const y = yieldArt(S, t, a.name) + (a.name === HACK ? yieldArt(S, t, GULASCH) + braten.bugKg + sied.reserve : 0) + (a.name === ROUL ? usFrei : 0);
     let c = 0;
     for (const o of ords) { c += num(o.pakete) * pk; if (num(o.pakete) > 0 && c > y + 0.001) (pakFehlt[o.nr] = pakFehlt[o.nr] || []).push(a.name); }
   }
@@ -906,8 +920,11 @@ function fleischBilanz(S, t, ords) {
       } else {
         const a = Math.min(q, Math.max(0, topf[name])); topf[name] -= a; q -= a;
         if (name === GULASCH && q > 0.001 && gulFrei > 0.001) { // reicht Gulasch nicht: angehakte Bratenstücke (seit 3.7.11)
-          const b = Math.min(q, gulFrei, gulKeuleFrei, Math.max(0, keule)); keule -= b; gulKeuleFrei -= b; gulFrei -= b; gulAusKeule += b; q -= b;
-          const c = Math.min(q, gulFrei, gulBugFrei, Math.max(0, bug)); bug -= c; gulBugFrei -= c; gulFrei -= c; gulAusBug += c; q -= c;
+          const b = Math.min(q, gulFrei, gulKeuleFrei, bratenFrei, Math.max(0, keule)); keule -= b; gulKeuleFrei -= b; gulFrei -= b; bratenFrei -= b; gulAusKeule += b; q -= b;
+          const c = Math.min(q, gulFrei, gulBugFrei, bratenFrei, Math.max(0, bug)); bug -= c; gulBugFrei -= c; gulFrei -= c; bratenFrei -= c; gulAusBug += c; q -= c;
+        }
+        if (name === ROUL && q > 0.001 && usFrei > 0.001) { // reichen die Rouladen nicht: Unterschale (seit 3.7.18, Haken im Metzgerauftrag)
+          const b = Math.min(q, usFrei, bratenFrei, Math.max(0, keule)); keule -= b; usFrei -= b; bratenFrei -= b; roulAusUs += b; q -= b;
         }
       }
       if (q > 0.001) f[name] = (f[name] || 0) + q;
@@ -917,6 +934,7 @@ function fleischBilanz(S, t, ords) {
   hack.ausBug = bugInsHack;
   braten.ausWade = beinFuerWade; // kg Beinscheiben-Ausbeute, die für Wadenbraten ausgebeint wird (seit 3.7.11)
   gul.ausBraten = gulAusKeule + gulAusBug; gul.ausBug = gulAusBug; // Braten, der zu Gulasch wird (seit 3.7.11)
+  braten.zuRouladen = roulAusUs; // Unterschale, die zu Rouladen wird (seit 3.7.18)
   hack.ueberAusbeute = bugInsHack > 0.001;
   braten.bugFuerBraten = bugFuerBraten;
   braten.bugMager = bugMager; // Bug für mageres Hack (Sonderfall)
@@ -928,7 +946,8 @@ function fleischBilanz(S, t, ords) {
   // 3.7.13: Bug, der zu Gulasch wird, steht dem Hack nicht mehr zur Verfügung; Gulasch zählt nur den Braten, der wirklich zu Gulasch wird
   // (vorher die ganze Reserve, obwohl der Braten unverändert blieb – Mengenprüfung zählte dasselbe Fleisch doppelt)
   kap[HACK] = hack.ausbeuteMitGulasch + braten.bugKg - bugFuerBraten - bugMager - gulAusBug + sied.reserve;
-  kap[BRATEN] = braten.ausbeute - bugInsHack - gul.ausBraten;
+  kap[BRATEN] = braten.ausbeute - bugInsHack - gul.ausBraten - roulAusUs;
+  if (roulAusUs > 0.001) kap[ROUL] = yieldArt(S, t, ROUL) + roulAusUs;
   if (beinFuerWade > 0.001) kap[BEIN] = yieldArt(S, t, BEIN) - beinFuerWade;
   if (gul.ausBraten > 0.001) kap[GULASCH] = gul.ausbeute - gul.insHack + gul.ausBraten;
   if (siedInsHack > 0.001) kap[SIED] = sied.ausbeute - siedInsHack;
@@ -1773,7 +1792,7 @@ function metzgerauftrag(S, tierName, hackKisteKg) {
   const ausKiste = name => ords.reduce((s, o) => s + Math.max(0, qty(S, o, name) - specSum(S, o, name)), 0) + pak * paketKgArt(S, name);
   hack.bestelltKiste = ausKiste(HACK); gul.bestelltKiste = ausKiste(GULASCH);
   gul.mitSonder = ords.some(o => specSum(S, o, GULASCH) > 0.001);
-  return { tier: t, anzahl: ords.length, pakete: pak, hack, gulasch: gul, separat, mitPlan, waden, ochs, wadeBraten: num(braten.ausWade),  bugMager: num(braten.bugMager), fettSied: num(hack.fettSied), siedInsHack: num(hack.ausSied) };
+  return { tier: t, anzahl: ords.length, pakete: pak, hack, gulasch: gul, separat, mitPlan, waden, ochs, wadeBraten: num(braten.ausWade), usRouladen: usRouladen(S, t), usZuRouladen: num(braten.zuRouladen), bugMager: num(braten.bugMager), fettSied: num(hack.fettSied), siedInsHack: num(hack.ausSied) };
 }
 
 // ---------- Packplan (Makro PackplanFuer) ----------
@@ -2988,7 +3007,7 @@ function standPruefen(x) {
 }
 
 if (typeof module !== 'undefined') module.exports = {
-  direktAbgeholt, autoStapel, kisteStellen, autoGepackt, autoGepacktSetzen, kistenOhnePlatz, autoSperrFelder, kommReihenfolge, umstellenUebernehmen, vakStandard, spaeterSetzen, spaeterOffen, spaeterArtikel, beimAbholenDazu, platzText, num, has, r1, r2, r3, roundUp, fmtNum, fmtIn, fmtKg, fmtEur, fmtDate, parseDate, todayISO, sameText,
+  direktAbgeholt, autoStapel, kisteStellen, autoGepackt, autoGepacktSetzen, usRouladen, usRouladenSetzen, kistenOhnePlatz, autoSperrFelder, kommReihenfolge, umstellenUebernehmen, vakStandard, spaeterSetzen, spaeterOffen, spaeterArtikel, beimAbholenDazu, platzText, num, has, r1, r2, r3, roundUp, fmtNum, fmtIn, fmtKg, fmtEur, fmtDate, parseDate, todayISO, sameText,
   art, einheitForm, istOrgan, statSigNeu, teilBleibtEtwas, sonderAnpassen, ganzMehr, nameKey, bezugstermin, erfassungLuecken, statistikGrund, unvollstaendig, topfGemischt, innPickAbgleich, innOkUmschalten, ausbeuteArtikel, qty, sonderOf, specSum, sonderText, ganzArt, ganzStueckKg, ganzWunschFehlt, bugWunsch, bratenTeile, portionenOf, portionOf, vakArtikel, istVak,
   nichtVak, packParse, packGilt, schaetzpreis, bestellText, einzelKg, formFehler, ordersOfTier, nextNr, tier, sgRechnung, yieldArt,
   tierInfo, lagerVorschlag, lagerOrtText, lagerText, zahlungOffen, offeneZahlungen, statusSetzen, lagerNr, lagerPlatzText, anteilVon, teilZeilen, teilFehlmengen, fehlDetail, fehlKgText, teilVorschlag, bestellungTeilen, mengencheckTier, mengencheck, tierVorschlag, wartelistePassend, wartelistePruefung, tierUmbenennen, kundePflegen, kundenStat, kundenVorschlaege, bestellIndex, ANONYM, kundeLetzte, kundenFrist, inaktiveKunden, kundeAnonymisieren,

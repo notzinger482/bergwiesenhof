@@ -334,12 +334,14 @@ function docMenge(mp) {
       rowClass: mp.rows.map(r => r.status === 'reicht nicht' ? 'rot' : '') },
       ...mengenSummen(mp),
       { type: 'text', text: 'Genusspakete haben Vorrang, danach Einzelartikel in der Reihenfolge, in der die Bestellungen dem Tier zugeordnet wurden. Ausbeute = Richtwerte, „knapp“ = über 90 % vergeben. Innereien werden nicht geprüft. Stk ca. = kg ÷ Einzelgewicht aus den Einstellungen (abgerundet).' }]
+      .concat(num(mp.bilanz.braten.zuRouladen) > 0.05 ? [{ type: 'text', text: `Rouladen inkl. ca. ${fmtNum(mp.bilanz.braten.zuRouladen, 1)} kg aus der Unterschale (Haken im Metzgerauftrag) – fehlt beim Braten.` }] : [])
       .concat(mp.rows.some(r => r.ausbeute > r.ausbeuteStd + 0.05) ? [{ type: 'text', text: `Hackfleisch „bis“: normale Hack-Ausbeute; wenn nötig zusätzlich nicht bestelltes Gulasch, der Bug und zuletzt höchstens ${fmtNum(siedHackAnteil(S) * 100, 0)} % des nicht bestellten Siedfleischs (wird dann im Metzgerauftrag aufgelöst).` }] : []), footer: fussZeile() };
 }
 function docMetzger(ma) {
   const t = ma.tier;
   // feste Hinweise oben (seit 3.5.2, Wunsch Nutzer 25.11.)
-  const bl = [{ type: 'text', bold: true, text: 'Oberschale komplett in Rouladen.' },
+  // seit 3.7.18 (Wunsch Nutzer): Haken „Unterschale auch zu Rouladen“ – nur so viel, wie den Rouladen fehlt
+  const bl = [{ type: 'text', bold: true, text: 'Oberschale komplett in Rouladen.' + (ma.usZuRouladen > 0.05 ? ` Reicht nicht: zusätzlich ca. ${fmtNum(ma.usZuRouladen, 1)} kg aus der Unterschale zu Rouladen schneiden.` : '') },
     { type: 'text', bold: true, text: 'Bratenstücke parieren, aber nicht küchenfertig schneiden (außer Sonderwünsche unten).' },
     { type: 'h', text: 'Gesamtmengen' },
     // seit 3.7.8 (Wunsch Nutzer): nur noch die bestellte Menge ohne Sonderwünsche – erwartete/theoretische Menge entfällt
@@ -591,6 +593,10 @@ function tabMetzger(tn, ziel, zeige) {
   const g = abholGruppe(S, tn);
   if (g.length > 1) zeige(docMetzger(metzgerauftrag(S, tn, (S.packplaene[tn] || {}).gruppe ? S.packplaene[tn].hackKisteKg : null)), '', `<div class="hinweis"><b>Gemeinsame Abholung ${fmtDate(tier(S, tn).abhol)}:</b> ${g.map(esc).join(' + ')} laufen als ein Topf – ein Auftrag, Mengen für alle Tiere zusammen.</div>`);
   else zeige(docMetzger(metzgerauftrag(S, tn)));
+  // seit 3.7.18: Haken Unterschale zu Rouladen (bei Überbelegung der Rouladen)
+  const usAn = usRouladen(S, topfTier(S, tn));
+  ziel.insertAdjacentHTML('afterbegin', `<div class="karte" style="margin-bottom:12px"><label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="usroul"${usAn ? ' checked' : ''}> <b>Rouladen überbelegt: Unterschale auch zu Rouladen schneiden</b></label></div>`);
+  ui.acts.usroul = el => { usRouladenSetzen(S, tn, el.checked); speichern(); render(); };
   sonderWiegenKarte(tn, ziel);
 }
 // Sonderfälle abwiegen (seit 3.7.5, Wunsch Nutzer): Gewicht je Sonderfall direkt beim Metzgerauftrag eintragen.
