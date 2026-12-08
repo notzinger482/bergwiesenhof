@@ -458,6 +458,9 @@ function portionenOf(S, o) {
 const portionOf = (S, o, name) => portionenOf(S, o).find(p => p.art === name);
 // Vakuum-Artikel – seit 1.8.1 Standard: vakuumiert, außer ausdrücklich abgewählt (vak: false)
 const istVak = p => !!p && p.vak !== false;
+// Standard-Haken „vakuumieren“ für neue Positionen (seit 3.7.15, Wunsch Nutzer 08.12.): Suppen- und Soßenknochen ohne Haken
+const VAK_NEIN = ['Suppenknochen (SK)', 'Soßenknochen (FK)'];
+const vakStandard = name => !VAK_NEIN.includes(name);
 const vakArtikel = (S, o) => S.artikel.filter(a => { const p = o.pos && o.pos[a.name]; return istVak(p) && qty(S, o, a.name) > 0; }).map(a => a.name);
 // Ausnahmen vom Standard „vakuumiert“ (seit 2.2 ersetzt das die Tüten-Zählung)
 const nichtVak = (S, o) => S.artikel.filter(a => { const p = o.pos && o.pos[a.name]; return p && !istVak(p) && qty(S, o, a.name) > 0 && !istOrgan(a.name); }).map(a => a.name);
@@ -724,7 +727,7 @@ function bestellungTeilen(S, o, mengen, ziel) {
   if (!teilBleibtEtwas(S, o, mengen)) return null;
   const z = teilZeilen(S, o);
   const wurzel = o.teilVon || o.nr; // Rest bekommt die Nummer mit Zusatz: 112-2, 112-3 … (seit 3.5, Wunsch Nutzer)
-  const neu = { nr: nextNr(S), teilVon: wurzel, teilNr: naechsteTeilNr(S, wurzel), rang: nextRang(S), eingang: o.eingang, tier: ziel, name: o.name, frueher: !!o.frueher, wunsch: '', tel: o.tel, mail: o.mail, weg: o.weg, notiz: `Teil von Nr. ${nrText(o)}`, packNotiz: o.packNotiz || '', pakete: 0, pakVak: 0, tuetenManuell: null, pos: {}, sonder: [], endbetrag: null, status: 'offen' };
+  const neu = { nr: nextNr(S), teilVon: wurzel, teilNr: naechsteTeilNr(S, wurzel), rang: nextRang(S), eingang: o.eingang, tier: ziel, name: o.name, frueher: !!o.frueher, wunsch: '', tel: o.tel, mail: o.mail, weg: o.weg, notiz: '', packNotiz: [o.packNotiz || '', `Teil von Nr. ${nrText(o)}`].filter(Boolean).join('\n'), pakete: 0, pakVak: 0, tuetenManuell: null, pos: {}, sonder: [], endbetrag: null, status: 'offen' };
   let bewegt = 0;
   for (const r of z) {
     const m = teilRunden(r, mengen[r.key]);
@@ -746,7 +749,7 @@ function bestellungTeilen(S, o, mengen, ziel) {
   if (!bewegt) return null;
   // Ziel Abholtermin ohne Tier (seit 3.5): „termin:<id>“
   if (String(ziel).startsWith('termin:')) { neu.tier = 'Warteliste'; neu.termin = String(ziel).slice(7); const x = S.termine && terminById(S, neu.termin); ziel = x ? 'Termin ' + fmtDate(x.datum) : 'Warteliste'; if (!x) delete neu.termin; }
-  o.notiz = ((o.notiz ? o.notiz + ' · ' : '') + `Teil verschoben → Nr. ${nrText(neu)} (${ziel})`).trim();
+  o.packNotiz = ((o.packNotiz ? o.packNotiz + '\n' : '') + `Teil verschoben → Nr. ${nrText(neu)} (${ziel})`).trim(); // seit 3.7.16 nur noch ein Notizfeld
   S.bestellungen.push(neu);
   return neu;
 }
@@ -1080,87 +1083,6 @@ function bezugstermin(S, o, tierName) {
   const t = tierName && tierName !== 'Warteliste' ? tier(S, tierName) : null;
   if (t && t.abhol) return { datum: t.abhol, quelle: 'tier' };
   return { datum: '', quelle: t ? 'ohneTermin' : '' };
-}
-function neuVerteilenPlan(S, fest) {
-  const heute = todayISO();
-  const maxTage = has(S.settings.verteilenMaxTage) && num(S.settings.verteilenMaxTage) >= 0 ? num(S.settings.verteilenMaxTage) : 5;
-  const T = JSON.parse(JSON.stringify(S));
-  // fest sind alle Tiere mit Kistenplan (seit 3.4.1, Entscheidung Nutzer: „Kistenplan fertig – nur noch von Hand“; vorher nur gewogene)
-  const mitKisten = new Set((T.kisten || []).flatMap(keyNamen));
-  for (const t of T.tiere || []) if (!t.archiv && kistenRows(T, t.name).length && kommissionierBegonnen(T, [t.name])) mitKisten.add(t.name); // Kommissionieren läuft → fest
-  const mitPlan = new Set((T.kisten || []).flatMap(keyNamen).filter(n => !mitKisten.has(n)));
-  const freiesTier = t => !!t && !t.archiv && !mitKisten.has(t.name);
-  const beweglich = o => o.name && (o.status || 'offen') === 'offen' && !o.ueberbelegt && !(fest && fest.has(o.nr)) && !istTerminWarte(o) &&
-    (o.tier === 'Warteliste' || !o.tier || (!(T.termine && T.termine.length) && freiesTier(tier(T, o.tier))));
-  // seit 3.5 (Abholtermine): Bestellungen auf einem Termin/Tier bleiben, wo sie sind – verschoben wird nur nach Rücksprache
-  const bew = T.bestellungen.filter(beweglich)
-    .sort((a, b) => String(a.eingang || '').localeCompare(String(b.eingang || '')) || a.nr - b.nr);
-  const vorher = new Map(bew.map(o => [o.nr, { tier: o.tier || 'Warteliste', check: o.tier && o.tier !== 'Warteliste' ? mengencheck(S, S.bestellungen.find(x => x.nr === o.nr)) : '', bezug: bezugstermin(S, o, o.tier) }]));
-  const ziele = T.tiere.filter(t => freiesTier(t) && t.abhol && t.abhol >= heute);
-  bew.forEach(o => { o.tier = '\u0000neu'; });
-  for (const o of bew) {
-    const pk = num(o.pakete), v = vorher.get(o.nr), ref = v.bezug.datum;
-    if (v.bezug.quelle === 'ohneTermin') { o.tier = v.tier; continue; } // Tier ohne Abholtermin: bleibt
-    // je Abholtag (Topf) nur ein Ziel – das bisherige Tier, wenn es dazugehört
-    const gruppen = new Map();
-    for (const t of ziele) {
-      if (ref && t.abhol > ref) continue;
-      if (ref && tageZwischen(t.abhol, ref) > maxTage) continue; // höchstens … Tage vor dem Bezugstermin
-      const g = gruppen.get(t.abhol);
-      if (!g || sameText(t.name, v.tier)) gruppen.set(t.abhol, t);
-    }
-    const kand = [...gruppen.values()].filter(t => {
-      if (pk > 0) {
-        const TT = topfTier(T, t.name) || t, gl = TT.glieder || [t.name];
-        const bestellt = T.bestellungen.filter(x => gl.includes(x.tier) && x.name).reduce((s, x) => s + num(x.pakete), 0);
-        if (maxPakete(T, TT) - bestellt < pk) return false;
-      }
-      return true;
-    }).sort((a, b) => ref ? b.abhol.localeCompare(a.abhol) : a.abhol.localeCompare(b.abhol));
-    let ziel = null;
-    for (const t of kand) {
-      const vor = mengencheckTier(T, t.name);
-      o.tier = t.name; o.rang = sameText(t.name, v.tier) ? (S.bestellungen.find(x => x.nr === o.nr) || {}).rang || nextRang(T) : nextRang(T);
-      const nach = mengencheckTier(T, t.name);
-      if (nach[o.nr] === 'ok' && !Object.keys(nach).some(nr => +nr !== o.nr && vor[nr] === 'ok' && nach[nr] !== 'ok')) { ziel = t.name; break; }
-    }
-    // kein Tier im Zeitfenster vor dem Wunschtermin → Warteliste; sonst (passt nirgends ganz) bleibt sie, wo sie war
-    if (!ziel) { o.tier = v.bezug.quelle === 'wunsch' && !kand.length ? 'Warteliste' : v.tier; o.rang = sameText(o.tier, v.tier) ? (S.bestellungen.find(x => x.nr === o.nr) || {}).rang || nextRang(T) : nextRang(T); }
-  }
-  const zeilen = bew.map(o => {
-    const v = vorher.get(o.nr);
-    return { nr: o.nr, name: o.name, eingang: o.eingang, von: v.tier, nach: o.tier, rang: o.rang, checkVorher: v.check,
-      check: o.tier === 'Warteliste' ? '' : mengencheck(T, o) };
-  });
-  const wechsel = zeilen.filter(z => !sameText(z.von, z.nach));
-  // Kistenpläne (ungewogen), die durch das Verteilen nicht mehr stimmen
-  const betroffen = new Set(wechsel.flatMap(z => [z.von, z.nach]));
-  const planNeu = [...mitPlan].filter(n => tier(S, n) && !tier(S, n).archiv && (betroffen.has(n) || kistenplanVeraltet(S, n)));
-  return { zeilen, wechsel, maxTage, festTiere: [...mitKisten].filter(n => tier(S, n) && !tier(S, n).archiv), planNeu };
-}
-// nach dem Verteilen: betroffene ungewogene Kistenpläne neu berechnen (bzw. zurücksetzen, wenn das Tier keine Bestellungen mehr hat)
-function kistenplaeneAktualisieren(S, namen) {
-  const neu = [], weg = [];
-  // alle betroffenen Tiere samt ihrer alten und neuen Abholgruppe einsammeln (nur ungewogene)
-  const alle = new Set();
-  for (const n of namen) { abholGruppe(S, n).forEach(x => alle.add(x)); (((S.packplaene || {})[n] || {}).tiere || []).forEach(x => alle.add(x)); alle.add(n); }
-  const liste = [...alle].filter(x => tier(S, x) && !tier(S, x).archiv && !kistenGewogenAnzahl(S, [x]) && !kommissionierBegonnen(S, [x]) && kistenRows(S, x).length || namen.includes(x));
-  const erledigt = new Set();
-  for (const n of liste) {
-    if (erledigt.has(n)) continue;
-    const g = abholGruppe(S, n);
-    if (kistenGewogenAnzahl(S, g) || kommissionierBegonnen(S, g) || g.some(x => kistenRows(S, x).some(istHandZeile))) { g.forEach(x => erledigt.add(x)); continue; } // Kisten von Hand nie automatisch ersetzen
-    g.forEach(x => erledigt.add(x));
-    kistenZuruecksetzen(S, g);
-    if (!g.some(x => ordersOfTier(S, x).length)) { weg.push(g.join(' + ')); continue; }
-    const pp = packplanGruppe(S, g);
-    if (pp.fehler) { weg.push(g.join(' + ')); continue; }
-    (pp.tiere || []).forEach(x => { S.packplaene[x] = pp; }); packplanUebernehmen(S, pp); neu.push(pp.tier + ' (' + pp.kisten.length + ' Kisten)');
-  }
-  return { neu, weg };
-}
-function neuVerteilenUebernehmen(S, plan) {
-  for (const z of plan.zeilen) { const o = S.bestellungen.find(x => x.nr === z.nr); if (o) { o.tier = z.nach; o.rang = z.rang; } }
 }
 function wartelistePassend(S, t) {
   if (!t.abhol || t.abhol < todayISO()) return [];
@@ -1904,6 +1826,7 @@ function kommSetzen(S, o, p, ist) {
   if (ist.vermerk) e.vermerk = String(ist.vermerk).trim();
   if (ist.ok) e.ok = true;
   o.komm[p.key] = e;
+  if (o.spaeter && o.spaeter[p.key]) spaeterSetzen(o, p.key, '', false); // jetzt drin → nicht mehr „später“
   wertAktualisieren(S, o, true);
   // Statistik: als Erfassung beim Tier der Bestellung (ersetzt die Karte „Ausbeute wiegen“)
   const t = tier(S, o.tier);
@@ -1946,6 +1869,13 @@ function bestellungVerschieben(S, o, ziel) {
 // die Pick-Zeile wird beim Kommissionieren eigenständig abgehakt (vorher waren beide gekoppelt → Zeile stand schon auf erledigt)
 function innPickAbgleich() { /* seit 3.4.4 ohne Wirkung (keine Kopplung mehr) */ }
 function innOkUmschalten(S, o) { if (o.innOk) delete o.innOk; else o.innOk = true; }
+// Artikel auf später (seit 3.7.15, Wunsch Nutzer 08.12.): o.spaeter[Pick-Schlüssel] = Artikelname. Typisch Knochen: liegen hinten im
+// Auto (vorne links) und werden beim Abholen im Laden dazugeholt. Die Bestellung wird ohne diese Zeilen gepackt; Zettel, Abholliste und
+// Abholen zeigen „beim Abholen dazu“. Wird die Zeile doch noch gewogen/abgehakt, ist „später“ erledigt.
+function spaeterSetzen(o, key, artName, wert) { o.spaeter = o.spaeter || {}; if (wert) o.spaeter[key] = artName || true; else delete o.spaeter[key]; if (!Object.keys(o.spaeter).length) delete o.spaeter; }
+const spaeterOffen = o => Object.keys((o && o.spaeter) || {}).filter(k => !((o.komm || {})[k]));
+const spaeterArtikel = o => spaeterOffen(o).map(k => typeof o.spaeter[k] === 'string' ? o.spaeter[k] : k.split('|').slice(1).join('|'));
+const beimAbholenDazu = o => !!o && (o.status || 'offen') !== 'abgeholt' && spaeterOffen(o).length > 0;
 const kommVermerke = o => Object.values(o.komm || {}).filter(e => e.vermerk).map(e => `${e.art}: ${e.vermerk}`);
 
 // ---------- Hofladen-Päckchen beim Kommissionieren (seit 3.1) ----------
@@ -2075,370 +2005,11 @@ function sonderVerteilen(S, ords, C, maxKg, warn) {
   }
   return eigene;
 }
-function packplan(S, tierName) { return packplanGruppe(S, abholGruppe(S, tierName)); }
-// Teil 1 je Tier: welche Stücke in welche Kiste (noch ohne Stellplatz)
-function packplanKisten(S, tierName, f = 1) {
-  const t = topfTier(S, tierName);
-  if (!t) return { fehler: 'Tier unbekannt' };
-  const nT0 = topfN(t); // Anzahl Tiere im Topf (gewachsene Stücke × Tiere)
-  const st = S.settings;
-  const maxKg = (num(st.kisteMax) > 0 ? num(st.kisteMax) : 20) * f;
-  const dv = num(st.nenner) > 0 ? num(st.nenner) : 16;
-  const hackKg = Math.round((num(st.hackKiste) > 0 ? num(st.hackKiste) : 20) * f);
-  const ma = metzgerauftrag(S, tierName);
-  const ords = ordersOfTopf(S, t);
-  // Sonderwünsche je Bestellung und gesamt
-  const specT = {}; let specTier = 0;
-  const specO = {};
-  for (const o of ords) for (const s of sonderMetzger(S, o)) {
-    specT[s.art] = (specT[s.art] || 0) + num(s.menge);
-    specO[o.nr + '|' + s.art] = (specO[o.nr + '|' + s.art] || 0) + num(s.soll != null ? s.soll : s.menge);
-    const a = art(S, s.art);
-    if (a && a.einheit === 'kg') specTier += num(s.menge);
-  }
-  const A = S.artikel.map(a => {
-    let yt = yieldArt(S, t, a.name);
-    const isOrg = istOrgan(a.name);
-    const shr = paketKgArt(S, a.name); // je Genusspaket (feste Zusammensetzung)
-    let kg = 0;
-    if (a.name === HACK) kg = ma.hack.vorgabe;
-    else if (a.name === GULASCH) kg = ma.gulasch.vorgabe;
-    else if (a.name === BRATEN) kg = Math.max(0, yt - ma.hack.ausBug - num(ma.bugMager) - num(ma.gulasch.ausBraten) - (specT[a.name] || 0) + ords.reduce((s, o) => s + sonderMetzger(S, o).filter(x => x.art === BRATEN && x.teil && sameText(x.teil, WADE_TEIL)).reduce((t, x) => t + num(x.menge), 0), 0)); // Bug ging ins Hack (auch mageres Hack); Wadenbraten kommt nicht aus der Keule
-    else if (a.name === BEIN) kg = Math.max(0, yt - num(ma.wadeBraten) - (specT[a.name] || 0)); // Waden für Braten ausgebeint (seit 3.7.11)
-    else if (a.name === SIED) kg = Math.max(0, yt - num(ma.fettSied) - num(ma.siedInsHack) - (specT[a.name] || 0)); // Siedfleisch ging ins fettige Hack
-    else if (!isOrg) kg = Math.max(0, yt - (specT[a.name] || 0));
-    return { art: a.name, isOrg, shr, kg };
-  });
-  // Verbrauch je Bestellung als Abschnitte auf der Mengenachse: erst alle Genusspaket-Anteile
-  // (Vorrang), danach die Einzelartikel – jeweils in Reihenfolge der Bestell-Nr.
-  const BIG = PP_BIG;
-  const pakGes = ords.reduce((s, o) => s + num(o.pakete), 0);
-  const abschn = A.map(a => {
-    let pk = 0, ez = pakGes * a.shr;
-    return ords.map(o => {
-      const p = num(o.pakete) * a.shr;
-      const e = Math.max(0, qty(S, o, a.art) - (specO[o.nr + '|' + a.art] || 0));
-      const r = [[pk, pk + p], [ez, ez + e]]; pk += p; ez += e; return r;
-    });
-  });
-  // erste Bestellung (1-basiert), die Ware aus dem Bereich [von, bis) braucht
-  const ersteBestellung = (i, von, bis) => {
-    for (let k = 0; k < ords.length; k++)
-      if (abschn[i][k].some(([s, e]) => e - s > 1e-9 && s < bis - 0.001 && e > von + 0.001)) return k + 1;
-    return BIG;
-  };
-  // Teilkisten
-  let P = [];
-  const warnVorab = [];
-  // Plan stimmt erst, wenn alle Bestellungen ok sind (Sonderwünsche/„am Stück“ werden zuerst zurückgelegt)
-  const mcTier = mengencheckTier(S, tierName);
-  const nichtOk = ords.filter(o => (mcTier[o.nr] || '').startsWith('reicht') && !o.ueberbelegt);
-  const ueb = ords.filter(o => (mcTier[o.nr] || '').startsWith('reicht') && o.ueberbelegt);
-  if (ueb.length) warnVorab.push(`Bewusst überbelegt: Nr. ${ueb.map(nrText).join(', ')} – dort fehlt beim Kommissionieren Ware.`);
-  if (nichtOk.length) warnVorab.push(`${nichtOk.length} Bestellung${nichtOk.length === 1 ? ' reicht' : 'en reichen'} nicht (Nr. ${nichtOk.map(nrText).join(', ')}). Der Plan stimmt erst, wenn alle Bestellungen „ok“ sind – Sonderwünsche und „am Stück“ werden zuerst zurückgelegt, dann kann anderen Bestellungen etwas fehlen. Bitte erst umstellen (Mengenprüfung) und den Plan neu berechnen.`);
-  A.forEach((a, i) => {
-    if (a.isOrg || !(a.kg > 0.05)) return;
-    const artDef = art(S, a.art);
-    const ganze = artDef && num(artDef.ganzeStuecke) > 0 ? Math.round(num(artDef.ganzeStuecke)) : 0;
-    if ((a.art === BRATEN && bratenTeile(S).length) || ganze > 0) {
-      // gewachsene Stücke, auf das Tier hochgerechnet; Bug-Stücke, die ins Hack gehen, fallen weg
-      let stuecke = [];
-      if (a.art === BRATEN && bratenTeile(S).length) {
-        const yB = yieldArt(S, t, BRATEN), f = yB > 0 ? yB / (bratenTeileKg(S, t.typ) * nT0) : 1;
-        for (const x of bratenTeile(S)) for (let n = 0; n < num(x.stueck) * nT0; n++) stuecke.push({ name: x.name, kg: teilKg(x, t.typ, S) * f, bug: !!x.bug, gul: !!x.gulasch });
-      } else {
-        // ganze Stücke (z. B. 2 Filets, 2 Roastbeef-Stränge, 2 Hüften, 2 Tafelspitze)
-        const y = yieldArt(S, t, a.art), gz = ganze * nT0;
-        for (let n = 0; n < gz; n++) stuecke.push({ name: a.art, kg: y / gz, bug: false });
-      }
-      // Sonderwünsche: ganze Stücke und kg aus einem Teilstück liegen beim Sonderfall – diese Stücke gehen hier ab
-      for (const o of ords) for (const s of sonderMetzger(S, o)) {
-        if (s.art !== a.art) continue;
-        const nm = a.art === BRATEN ? s.teil : a.art;
-        if (!nm) continue;
-        if (s.ganz) { for (let n = 0; n < s.ganz; n++) { const x = stuecke.find(x => x.name === nm && !x.weg); if (x) x.weg = true; } }
-        else if (a.art === BRATEN) {
-          let r = num(s.menge);
-          for (const x of stuecke.filter(x => x.name === nm && !x.weg).sort((p, q) => p.kg - q.kg)) { if (r <= 0) break; const d = Math.min(r, x.kg); x.kg -= d; r -= d; if (x.kg < 0.3) x.weg = true; }
-        }
-      }
-      stuecke = stuecke.filter(s => !s.weg);
-      let insHack = ma.hack.ausBug;
-      for (const s of stuecke.filter(s => s.bug).sort((p, q) => q.kg - p.kg)) if (insHack > s.kg / 2) { s.weg = true; insHack -= s.kg; }
-      let insGul = num(ma.gulasch.ausBraten); // seit 3.7.11: angehakte Stücke, die zu Gulasch werden
-      for (const s of stuecke.filter(s => s.gul && !s.weg).sort((p, q) => q.kg - p.kg)) if (insGul > s.kg / 2) { s.weg = true; insGul -= s.kg; }
-      stuecke = stuecke.filter(s => !s.weg);
-      const ges = stuecke.reduce((s, x) => s + x.kg, 0), k = ges > 0 ? Math.min(1, a.kg / ges) : 1; // Sonderwünsche gehen ab
-      stuecke.forEach(s => { s.kg *= k; });
-      // Keule zuerst (wird zuerst gebraucht), große Stücke zuerst, je Kiste höchstens maxKg
-      stuecke.sort((p, q) => (p.bug - q.bug) || q.kg - p.kg);
-      const kisten = [];
-      for (const s of stuecke) {
-        let kk = kisten.find(c => c.w + s.kg <= maxKg + 0.001);
-        if (!kk) { kk = { w: 0, st: [] }; kisten.push(kk); }
-        kk.w += s.kg; kk.st.push(s);
-      }
-      let start = 0;
-      for (const c of kisten) {
-        const z = {}; c.st.forEach(s => { z[s.name] = (z[s.name] || 0) + 1; });
-        let info = Object.entries(z).map(([n, c]) => n === a.art ? (a.art !== BRATEN && k < 0.995 ? `${c} Stück${c > 1 ? 'e' : ''}` : c > 1 ? `${c} ganze Stücke` : '1 ganzes Stück') : `${c}× ${n.replace(/ \(.*\)$/, '')}`).join(', ');
-        // Sonderfälle in kg werden von diesen Stücken abgeschnitten (seit 3.2.2) – sonst sähe es nach vollen Stücken aus
-        if (a.art !== BRATEN && k < 0.995 && c.w > 0) info += ` – davon ca. ${fmtNum(c.w / k - c.w, 1)} kg als Sonderfall ab`;
-        P.push({ art: a.art, w: c.w, need: ersteBestellung(i, start, start + c.w), info });
-        start += c.w;
-      }
-      return;
-    }
-    let nT, stueck;
-    const ausnahme = (num(st.kisteAusnahme) > 0 ? num(st.kisteAusnahme) : 25) * f;
-    if (a.art === FK && a.kg > 0.05) {
-      // Soßenknochen aus Platzgründen immer in 2 Kisten (Topf: mehr, wenn sonst zu schwer), ganze Beutel (kein Beutel über zwei Kisten)
-      const bg = num((art(S, FK) || {}).beutelG) / 1000 || 1, nb = Math.round(a.kg / bg);
-      const nK = Math.max(2, Math.ceil(a.kg / maxKg - 1e-9)), teileFK = [];
-      if (nb > 1) { let rest = nb; for (let j = nK; j >= 1; j--) { const b = Math.ceil(rest / j); teileFK.push(Math.min(b * bg, a.kg - teileFK.reduce((x, y) => x + y, 0))); rest -= b; } }
-      else teileFK.push(a.kg / 2, a.kg / 2);
-      for (let j = teileFK.length - 1; j >= 0; j--) if (!(teileFK[j] > 0.05)) teileFK.splice(j, 1);
-      let von = 0;
-      for (const w of teileFK) { P.push({ art: a.art, w, need: ersteBestellung(i, von, von + w) }); von += w; }
-      return;
-    }
-    if (EINE_KISTE.includes(a.art)) { nT = a.kg <= ausnahme + 0.001 ? 1 : Math.ceil(a.kg / maxKg - 1e-9); stueck = a.kg / nT; }
-    else if (a.art === HACK) {
-      // Hack: neue Kiste erst ab 10 kg, sonst Rest auf die vollen Kisten (bis 25 kg) verteilen
-      for (const w of hackAufteilung(a.kg, hackKg, num(st.kisteAusnahme) || 25)) P.push({ art: a.art, w, need: 0 });
-      return;
-    }
-    else { nT = Math.floor((a.kg - 0.001) / maxKg) + 1; stueck = a.kg / nT; }
-    for (let j = 1; j <= nT; j++) {
-      let w = stueck, need = BIG;
-      if (a.art === HACK) need = 0;
-      else need = ersteBestellung(i, (j - 1) * stueck, j * stueck);
-      P.push({ art: a.art, w, need });
-    }
-  });
-  for (const p of P) if (EINE_KISTE.includes(p.art) && p.w > maxKg + 0.05) warnVorab.push(`${p.art}: eine Kiste mit ca. ${fmtNum(p.w, 1)} kg (über ${fmtNum(maxKg)} kg, Ausnahme).`);
-  if (!P.length) return { fehler: `Für ${t.name} gibt es noch keine Mengen.` };
-  // stabil sortieren wie Auswahlsort: need aufsteigend, bei gleichem need schwerer zuerst
-  P = selSort(P, (x, y) => x.need < y.need || (x.need === y.need && x.w > y.w));
-  // Kisten füllen
-  let C = [];
-  for (const p of P) {
-    let k = -1;
-    const g = mischGruppe(p.art);
-    if (g > 0) {
-      for (let j = 0; j < C.length; j++)
-        if (C[j].w + p.w <= maxKg + 0.001 && kisteGruppe(C[j].items) === g && !C[j].items.some(i => i.art === p.art)) { k = j; break; }
-    }
-    if (k === -1) { C.push({ items: [], w: 0, need: p.need }); k = C.length - 1; }
-    C[k].w += p.w;
-    if (p.need < C[k].need) C[k].need = p.need;
-    C[k].items.push({ art: p.art, kg: Math.ceil(p.w * 10 - 1e-6) / 10, info: p.info || '' }); // seit 3.6 aufrunden: Summe der Kisten nie unter dem Bedarf
-  }
-  // Ochsenschwanz (ganz, nach Stück) kommt mit in die Beinscheiben-/Waden-Kiste
-  const ochsN = Math.max(ma.ochs.vorhanden, ma.ochs.bestellt);
-  if (ochsN > 0) {
-    const kOchs = num((art(S, OCHS) || {}).stueckG) / 1000 || 2;
-    let needO = BIG;
-    ords.forEach((o, k) => { if (needO === BIG && qty(S, o, OCHS) > 0) needO = k + 1; });
-    let c = C.find(c => c.items.some(i => i.art === BEIN));
-    if (!c) { c = { items: [], w: 0, need: needO }; C.push(c); }
-    c.items.push({ art: OCHS, kg: ochsN, info: ma.ochs.ganz > 0 ? `${fmtNum(ma.ochs.ganz)} ganz` : '' });
-    c.w += ochsN * kOchs;
-    if (needO < c.need) c.need = needO;
-    if (ma.ochs.bestellt > ma.ochs.vorhanden) warnVorab.push(`Ochsenschwanz: ${fmtNum(ma.ochs.bestellt)} Stk bestellt, aber nur ca. ${fmtNum(ma.ochs.vorhanden)}${nT0 > 1 ? ' bei ' + t.name : ' je Tier'}.`);
-  }
-  // Sonderfälle vom Metzger (je Bestellung beschriftet): auf die normalen Kisten verteilen, die zu dieser Bestellung
-  // schon gebraucht werden und noch Platz haben; nur der Rest kommt in eigene Sonderfälle-Kisten (höchstens 30 kg je Kiste)
-  if (specTier > 0) sonderVerteilen(S, ords, C, maxKg, warnVorab);
-  C.forEach(c => { c.tier = t.name; c.ab = c.need === 0 ? 'von Anfang an' : c.need >= BIG ? 'Rest / Hofladen' : `ab Nr. ${nrText(ords[c.need - 1])}`; });
-  return { t, C, warnVorab, ords, maxKg, hackKg };
-}
-// Teil 2: Kisten einer Abholgruppe (ein oder mehrere Tiere) gemeinsam ins Auto stellen und durchnummerieren.
-// Mehrere Tiere: erst werden die Bestellungen von Tier 1 kommissioniert, dann Tier 2 – danach richtet sich, welche Kiste wie gut erreichbar steht.
-function packplanGruppe(S, namen) {
-  const st = S.settings;
-  const BIG = PP_BIG;
-  // Mehrere Tiere: Kisten so weit schwerer beladen (in 1-kg-Schritten), bis alles auf die Plätze im Auto passt (höchstens 29 Etiketten)
-  const platz = Math.min(29, S.auto.reduce((s, f) => s + num(f.hoehe), 0));
-  const basis = num(st.kisteMax) > 0 ? num(st.kisteMax) : 20;
-  let teile, warnVorab, faktor = 1;
-  for (let schritt = 0; ; schritt++) {
-    faktor = (basis + schritt) / basis;
-    teile = []; warnVorab = [];
-    // seit 3.0: mehrere Tiere mit gleichem Abholtag = ein Topf → ein gemeinsamer Kistenplan
-    const r = packplanKisten(S, namen[0], faktor);
-    if (r.fehler) return namen.length > 1 ? { fehler: `Für ${namen.join(' + ')} gibt es noch keine Mengen.` } : r;
-    teile.push(r);
-    const anzahl = r.C.length;
-    // höchstens bis zur Ausnahme-Grenze (Standard 25 kg) schwerer beladen – danach werden leichte Kisten zusammengelegt
-    const grenze = num(st.kisteAusnahme) > 0 ? num(st.kisteAusnahme) : 25;
-    if (!r.t.glieder || anzahl <= platz || basis + schritt >= grenze) break;
-  }
-  const kisteKg = teile[0].maxKg, hackKisteKg = teile[0].hackKg;
-  if (faktor > 1) warnVorab.unshift(`Damit alles in ein Auto passt: Kisten bis ca. ${fmtNum(kisteKg, 0)} kg beladen (statt ${fmtNum(basis)} kg), Hackfleisch ${fmtNum(hackKisteKg)} kg je Kiste.`);
-  const gruppe = !!teile[0].t.glieder, topfName = teile[0].t.name;
-  let C = teile[0].C;
-  teile[0].warnVorab.forEach(w => warnVorab.push(w));
-  // Passt es immer noch nicht: die leichtesten Kisten desselben Tiers zusammenlegen (nicht Hackfleisch, nicht die Sonderfälle-Kiste)
-  if (gruppe && C.length > platz) {
-    const nurH = c => c.items.every(i => i.art === HACK), sonder = c => false;
-    let zusammen = 0;
-    let grenzeKg = kisteKg;
-    while (C.length > platz) {
-      let best = null;
-      for (let a = 0; a < C.length; a++) for (let b = a + 1; b < C.length; b++) {
-        const x = C[a], y = C[b];
-        if (x.tier !== y.tier || nurH(x) || nurH(y) || sonder(x) || sonder(y) || x.items.length + y.items.length > 3) continue;
-        const w = x.w + y.w;
-        if (w <= grenzeKg + 0.001 && (!best || w < best.w)) best = { a, b, w };
-      }
-      if (!best && grenzeKg < kisteKg + 5) { grenzeKg = kisteKg + 5; continue; } // notfalls bis 5 kg schwerer
-      if (!best) break;
-      const x = C[best.a], y = C[best.b];
-      if (y.need < x.need) x.ab = y.ab;
-      x.items = x.items.concat(y.items); x.w = best.w; x.need = Math.min(x.need, y.need);
-      C.splice(best.b, 1); zusammen++;
-    }
-    if (zusammen) warnVorab.push(`${zusammen}× zwei Kisten zusammengelegt (gemischt, bis ${fmtNum(grenzeKg, 0)} kg), damit alles ins Auto passt.`);
-  }
-  if (gruppe) warnVorab.unshift(`Gemeinsame Abholung: ${topfName} laufen als ein Topf – gemeinsame Kisten (gleiche Artikel zusammen), kommissioniert wird über alle Bestellungen in einer Reihenfolge.`);
-  // Stellplätze vorbereiten
-  const auto = S.auto;
-  const warn = warnVorab.slice();
-  const nurHack = c => c.items.length > 0 && c.items.every(i => i.art === HACK);
-  const hackIdx = auto.findIndex(f => sameText(f.name, st.hackPlatz || 'vorne rechts') && num(f.hoehe) > 0);
-  const hatHack = C.some(nurHack);
-  // jedes Feld im Auto braucht mindestens eine Kiste (Hack-Platz nur, wenn es Hack gibt)
-  const nFeld = auto.filter((f, i) => num(f.hoehe) > 0 && (i !== hackIdx || hatHack)).length;
-  while (C.length < nFeld) {
-    let aMax = -1, wMax = 0;
-    C.forEach((c, j) => { if (c.w > wMax && !c.items.some(i => i.art === 'Sonderfälle (beschriftet)' || i.art === HACK || i.art === OCHS || EINE_KISTE.includes(i.art))) { wMax = c.w; aMax = j; } });
-    if (aMax < 0 || wMax < 1) break;
-    const c = C[aMax];
-    let neu;
-    if (c.items.length >= 2) neu = { items: [c.items.pop()], need: c.need };
-    else { const h = Math.ceil(c.items[0].kg * 5 - 1e-6) / 10; c.items = [{ art: c.items[0].art, kg: h }]; neu = { items: [{ art: c.items[0].art, kg: h }], need: c.need }; }
-    c.w = c.items.reduce((s, i) => s + i.kg, 0);
-    neu.w = neu.items.reduce((s, i) => s + i.kg, 0);
-    C.push(neu);
-  }
-  C = selSort(C, (x, y) => x.need < y.need || (x.need === y.need && x.w > y.w));
-  // Hackfleisch-Kisten zuerst nummerieren (K1, K2 … der Reihe nach vom Hack-Platz)
-  if (hackIdx >= 0) C = C.filter(nurHack).concat(C.filter(c => !nurHack(c)));
-  const cap = auto.reduce((s, f) => s + num(f.hoehe), 0);
-  const ordW = (f, i) => (num(f.reihenfolge) > 0 ? num(f.reihenfolge) : 99) * 100 + i;
-  const fo = auto.map((f, i) => i).sort((a, b) => ordW(auto[a], a) - ordW(auto[b], b));
-  const cnt = auto.map(() => 0);
-  const liste = auto.map(() => []);   // Kisten je Feld in Entnahme-Reihenfolge (erste = oben)
-  // 1) Hackfleisch fest auf den Hack-Platz, der Reihe nach (erste Kiste oben)
-  let pool = C;
-  if (hackIdx >= 0) {
-    const hk = C.filter(nurHack);
-    const passt = hk.slice(0, num(auto[hackIdx].hoehe));
-    passt.forEach(c => liste[hackIdx].push(c));
-    if (hk.length > passt.length) warn.push(`${hk.length} Hack-Kisten, aber auf „${auto[hackIdx].name}“ passen nur ${passt.length} übereinander – der Rest steht woanders.`);
-    pool = C.filter(c => !passt.includes(c));
-  }
-  // 2) übrige Kisten: Plätze zählen – erst je Feld eine, dann die bevorzugten Felder füllen,
-  //    Felder mit „erst stapeln, wenn Rest voll“ (hinten links/rechts) zuletzt, Hack-Platz nur als Notreserve
-  const felderRest = fo.filter(i => i !== hackIdx && num(auto[i].hoehe) > 0);
-  const anz = auto.map(() => 0);
-  let rest = pool.length;
-  for (const i of felderRest) if (rest > 0) { anz[i] = 1; rest--; }
-  const auffuellen = ids => { for (const i of ids) if (rest > 0) { const j = Math.min(num(auto[i].hoehe) - anz[i], rest); if (j > 0) { anz[i] += j; rest -= j; } } };
-  auffuellen(felderRest.filter(i => !auto[i].spaeter));
-  auffuellen(felderRest.filter(i => auto[i].spaeter));
-  if (hackIdx >= 0 && rest > 0) {
-    const frei = num(auto[hackIdx].hoehe) - liste[hackIdx].length;
-    const j = Math.min(frei, rest);
-    if (j > 0) { anz[hackIdx] = j; rest -= j; warn.push(`Platz wird knapp: ${j} Kiste(n) stehen unter dem Hackfleisch auf „${auto[hackIdx].name}“.`); }
-  }
-  // 3) verteilen: früh gebrauchte Kisten an die zuerst erreichbaren Plätze (Entnahme-Reihenfolge), jeweils oben
-  //    Lagenweise statt Feld für Feld: erst die obersten Kisten aller Felder einer Reihe (hinten → Mitte → vorne),
-  //    dann die zweite Lage usw. So liegen Kisten, die dieselbe (frühe) Bestellung braucht, nebeneinander statt übereinander.
-  const reiheVon = i => { const n = String(auto[i].name || '').toLowerCase(); return /^hinten/.test(n) ? 0 : /^mitte/.test(n) ? 1 : /^vorne/.test(n) ? 2 : 1; };
-  const slots = [];
-  felderRest.forEach((i, r) => { for (let j = 0; j < anz[i]; j++) slots.push({ i, j, reihe: reiheVon(i), r }); });
-  slots.sort((a, b) => a.reihe - b.reihe || a.j - b.j || a.r - b.r);
-  let p = 0;
-  for (const sl of slots) if (p < pool.length) liste[sl.i].push(pool[p++]);
-  if (hackIdx >= 0) for (let j = 0; j < anz[hackIdx]; j++) if (p < pool.length) liste[hackIdx].push(pool[p++]);
-  auto.forEach((f, i) => {
-    cnt[i] = liste[i].length;
-    liste[i].forEach((c, j) => { c.platz = i; c.ebene = cnt[i] - j; }); // erste = oberste Ebene
-  });
-  if (C.length < nFeld) warn.push(`Nur ${C.length} Kisten – es können nicht alle ${nFeld} Felder im Auto belegt werden.`);
-  if (C.length > cap) warn.push(`Achtung: ${C.length} Kisten, aber nur ${cap} Plätze im Auto. Die Kisten ohne Platz sind markiert.`);
-  if (C.length > 29) warn.push(`${C.length} Kisten – es gibt nur 29 Etiketten${gruppe ? ' (zweite Fahrt bzw. zweites Fahrzeug oder Etiketten nachbeschriften)' : ''}.`);
-  if (C.length > cap && gruppe) warn.push(`Die Kisten ohne Platz werden zuletzt gebraucht – die gehen auf die zweite Fahrt.`);
-  const kisten = C.map((c, i) => {
-    const hatPlatz = c.platz !== undefined;
-    const f = hatPlatz ? auto[c.platz] : null;
-    return {
-      nr: i + 1, tier: c.tier, items: c.items, w: r1(c.w), text: kistenTxt(c.items),
-      teile: c.items.map(it => { const a = art(S, it.art); return a && a.teile && it.art !== HACK && !it.info ? `${it.art}: ${a.teile}` : ''; }).filter(Boolean),
-      platz: hatPlatz ? f.name : 'KEIN PLATZ',
-      ebene: hatPlatz ? (c.ebene === cnt[c.platz] ? 'oben' : `${c.ebene}. von unten`) : '',
-      platzKurz: hatPlatz ? `${f.name}, ${c.ebene === cnt[c.platz] ? 'oben' : c.ebene + '. v. u.'}` : 'KEIN PLATZ',
-      ab: c.ab,
-      platzIdx: hatPlatz ? c.platz : -1, ebeneNr: c.ebene || 0
-    };
-  });
-  // Draufsicht je Feld
-  const felder = auto.map((f, i) => {
-    const ks = kisten.filter(k => k.platzIdx === i).sort((a, b) => b.ebeneNr - a.ebeneNr);
-    return { name: f.name, belegt: cnt[i], hoehe: num(f.hoehe), kisten: ks.map(k => ({ nr: k.nr, text: k.text, oben: k.ebeneNr === cnt[i] })) };
-  });
-  // Einladereihenfolge: umgekehrt zur Entnahme – hinterste Plätze zuletzt, je Feld von unten nach oben
-  const einladen = [];
-  for (const i of fo.slice().reverse()) {
-    kisten.filter(k => k.platzIdx === i).sort((a, b) => a.ebeneNr - b.ebeneNr)
-      .forEach(k => einladen.push(`${einladen.length + 1}. Kiste ${k.nr} (${k.text}) → ${k.platz}, ${k.ebeneNr === 1 ? 'unten' : k.ebeneNr + '. Ebene'}`));
-  }
-  const tiere = teile[0].t.glieder || [teile[0].t.name];
-  return { tier: topfName, tiere, gruppe, kisteKg, hackKisteKg, fp: Object.fromEntries(tiere.map(n => [n, bestellFingerabdruck(S, n)])), erstellt: new Date().toISOString(), kisten, felder, einladen, cap, warn };
-}
-function selSort(arr, less) {
-  const a = arr.slice();
-  for (let i = 0; i < a.length - 1; i++) for (let j = i + 1; j < a.length; j++) if (less(a[j], a[i])) { const t = a[i]; a[i] = a[j]; a[j] = t; }
-  return a;
-}
-// Packplan ins Kistenblatt übernehmen (max. 29 Kisten, max. 3 Inhalte je Kiste)
-function packplanUebernehmen(S, pp) {
-  const tiere = pp.tiere || [pp.tier];
-  S.kisten = S.kisten.filter(k => !keyNamen(k).some(n => tiere.includes(n)));
-  let id = S.kisten.reduce((m, k) => Math.max(m, k.id || 0), 0);
-  for (const k of pp.kisten) {
-    if (k.nr > 99) break;
-    k.items.slice(0, 3).forEach(it => S.kisten.push({ id: ++id, tier: k.tier || pp.tier, nr: k.nr, art: it.art, kg: it.kg, plan: it.kg, platz: k.platzKurz, gewogen: false, info: it.info || '', ...(it.sonder ? { sonder: it.sonder.slice() } : {}) }));
-  }
-}
 
 // ---------- Kisten ----------
 // Kistenzeilen eines Tiers – bei einem Topf die gemeinsamen Zeilen (k.tier = „Hanni + Hias“)
 function kistenRows(S, tierName) {
   return S.kisten.filter(k => k.tier === tierName || keyNamen(k).includes(tierName)).map((k, i) => ({ k, i })).sort((a, b) => a.k.nr - b.k.nr || a.i - b.i).map(x => x.k);
-}
-// Fingerabdruck der Bestellungen eines Tiers (für „Plan veraltet?“): Reihenfolge, Pakete, Positionen, Sonderwünsche
-function bestellFingerabdruck(S, tierName) {
-  const txt = JSON.stringify(ordersOfTopf(S, topfTier(S, tierName)).map(o => [o.nr, num(o.pakete), num(o.pakVak), o.pos || {}, o.sonder || []]));
-  let h = 5381; for (let i = 0; i < txt.length; i++) h = ((h * 33) ^ txt.charCodeAt(i)) >>> 0;
-  return h.toString(36) + ':' + txt.length;
-}
-// Ist der Kistenplan eines Tiers (bzw. seiner Abholgruppe) noch aktuell? → null = ok, sonst Grund
-function kistenplanVeraltet(S, tierName) {
-  const rows = kistenRows(S, tierName);
-  if (!rows.length) return null;
-  if (rows.some(istHandZeile)) return null; // Kisten von Hand (seit 3.7): kein Plan, der veralten kann
-  if (kommissionierBegonnen(S, [tierName])) return null; // Plan gesperrt – Kisten sind schon im Haus
-  const pp = S.packplaene && S.packplaene[tierName];
-  const namen = pp && pp.tiere ? pp.tiere : [...new Set(rows.flatMap(keyNamen))];
-  if (namen.every(n => !ordersOfTier(S, n).length)) return 'keine Bestellungen mehr';
-  const g = abholGruppe(S, tierName);
-  if ((g.length > 1 || namen.length > 1) && (g.length !== namen.length || g.some(n => !namen.includes(n)))) return 'gemeinsame Abholung hat sich geändert';
-  if (g.length > 1 && !rows.some(k => String(k.tier).includes(TOPF_SEP))) return 'die Kisten sind noch nach Tieren getrennt – seit 3.0 laufen beide Tiere als ein Topf';
-  if (pp && pp.fp) for (const n of namen) if (pp.fp[n] !== bestellFingerabdruck(S, n)) return 'Bestellungen haben sich geändert';
-  return null;
 }
 function kistenZuruecksetzen(S, namen) {
   const nn = namen.flatMap(n => String(n).split(TOPF_SEP));
@@ -2720,6 +2291,156 @@ function kisteStellen(S, rows, nr, feldName, anNr) {
   }
   return null;
 }
+// ---------- Kommissionier-Reihenfolge nach Auto (seit 3.7.15, Wunsch Nutzer 08.12.) ----------
+// Haken „Auto gepackt“ je Abholgruppe (an allen Tieren des Topfs, wie innRestOk). Erst dann sortiert das Kommissionieren nach dem Auto.
+function autoGepackt(S, tierName) { const c = kistenKontext(S, tierName), t0 = c.t && c.t.glieder ? tier(S, c.t.glieder[0]) : c.t; return !!(t0 && t0.autoGepackt); }
+function autoGepacktSetzen(S, tierName, wert) {
+  const c = kistenKontext(S, tierName); if (!c.t) return;
+  for (const n of c.t.glieder || [c.t.name]) { const x = tier(S, n); if (!x) continue; if (wert) x.autoGepackt = new Date().toISOString(); else delete x.autoGepackt; }
+}
+// Kisten (Nummern) ohne Platz im Auto – Haken geht erst, wenn jede Kiste steht
+function kistenOhnePlatz(S, tierName) { const rows = kistenKontext(S, tierName).rows; return [...new Set(rows.filter(k => !k.platz).map(k => k.nr))].sort((a, b) => a - b); }
+// Zugang eines Felds aus den Einstellungen: „wenn hinten rechts leer“ → Feld hinten rechts; „wenn hinten leer“ → alle Felder „hinten …“;
+// „wenn vorne rechts oder hinten rechts leer“ → einer der beiden Wege reicht. Ergebnis: Liste der Wege (je Weg die Felder, die leer sein
+// müssen); [] = direkt erreichbar.
+function autoSperrFelder(S, i) {
+  const m = /wenn\s+(.+)\s+leer/i.exec(String((S.auto[i] || {}).zugang || '')); if (!m) return [];
+  const wege = m[1].split(/\s+oder\s+/i).map(w => w.replace(/\s+leer$/i, '').trim()).filter(Boolean).map(w => {
+    const genau = S.auto.findIndex(f => sameText(f.name, w));
+    if (genau >= 0) return genau === i ? [] : [genau];
+    return S.auto.map((f, j) => j).filter(j => j !== i && String(S.auto[j].name || '').toLowerCase().split(/\s+/)[0] === w.toLowerCase());
+  });
+  return wege.some(w => !w.length) ? [] : wege;
+}
+// Reihenfolge der offenen Bestellungen: zuerst die, die nichts aus dem Auto brauchen (nur Hack und/oder Innereien – Hack-Kisten
+// sind am Packtag zuerst raus, die Hackliste ist fertig), danach immer die Bestellung, für die am wenigsten Kisten umgestellt
+// werden müssen (Kisten darüber im Stapel, gesperrte Felder davor). Eine Kiste ist erst draußen, wenn sie wirklich leer ist
+// (Wunsch Nutzer 08.12.): alle Zeilen „Kiste leer“ oder laut Zuteilung nichts übrig und keine offene Bestellung braucht sie mehr.
+// Kisten mit Rest für den Hofladen oder ohne Menge bleiben stehen und müssen ggf. umgestellt werden. Gleichstand: Bestellung, die Kisten leer macht, dann vorderes Feld (Entnahme-Reihenfolge), dann Bestell-Nr.
+// Ergebnis: { aktiv, liste: [{ o, schritt, kisten: [nr], umstellen: [nr], nurTisch }] } – nur offene Bestellungen, gepackte nicht.
+// vorzug: diese Bestellung als nächste rechnen (z. B. außer der Reihe gewählt) – Umstellen dann vom echten Stand aus
+function kommReihenfolge(S, tierName, vorzug) {
+  const ctx = kistenKontext(S, tierName);
+  if (!ctx.t || !ctx.rows.length || !handModus(ctx.rows) || !autoGepackt(S, tierName)) return { aktiv: false, liste: [] };
+  const offen = ctx.ordsAlle.filter(o => (o.status || 'offen') === 'offen');
+  const z = handZuteilung(S, tierName);
+  // Lage jeder Kiste: Feld und Stapel (unten → oben)
+  const stapel = S.auto.map(f => autoStapel(S, ctx.rows, f.name));
+  const lage = new Map(); stapel.forEach((st, i) => st.forEach((nr, j) => lage.set(nr, { i, j })));
+  const nurHack = nr => ctx.rows.filter(k => k.nr === nr).every(k => k.art === HACK);
+  const braucht = new Map();
+  for (const o of offen) {
+    const s = new Set();
+    if (!o.ohneKisten) {
+      const sp = (o.spaeter || {}); // „später“ (beim Abholen dazu): diese Kiste braucht die Bestellung jetzt nicht
+      for (const xs of Object.values(z.proNr[o.nr] || {})) for (const x of xs) if (!nurHack(x.k.nr) && !sp[x.k.nr + '|' + x.k.art]) s.add(x.k.nr);
+      for (const k of ctx.rows) if (k.art === SONDERKISTE && (k.sonder || []).some(key => key.startsWith(o.nr + '|'))) s.add(k.nr);
+    }
+    braucht.set(o.nr, s);
+  }
+  const offenVon = new Map(); // Kiste → Anzahl offener Bestellungen, die daraus nehmen
+  for (const s of braucht.values()) for (const nr of s) offenVon.set(nr, (offenVon.get(nr) || 0) + 1);
+  // leer nach allen Bestellungen: jede Zeile „Kiste leer“ oder Rest 0 (Menge bekannt, alles zugeteilt); Sonderfälle-Kiste leer, wenn
+  // ihre Bestellungen gepackt sind. Hack-Kisten sind am Packtag zuerst ausgeladen.
+  const calc = kistenCalcHand(S, tierName, ctx.rows, ctx.ords);
+  // Kisten mit Ware „beim Abholen dazu“ bleiben im Auto, bis abgeholt ist
+  const fuerAbholen = new Set();
+  for (const o of ctx.ordsAlle) if (beimAbholenDazu(o)) for (const k of spaeterOffen(o)) { const n = +k.split('|')[0]; if (n > 0) fuerAbholen.add(n); }
+  const wirdLeer = nr => !fuerAbholen.has(nr) && calc.filter(c => c.k.nr === nr).every(c => c.k.art === SONDERKISTE || c.k.leer || (c.rest !== null && c.rest < 0.05 && (c.restStk === null || c.restStk < 0.5)));
+  const imAuto = new Set([...lage.keys()].filter(nr => !nurHack(nr) && !(wirdLeer(nr) && !(offenVon.get(nr) > 0))));
+  const draussen = [...lage.keys()].filter(nr => !imAuto.has(nr)); // Hack-Kisten und wirklich leere: stehen nicht mehr im Auto
+  const sperr = S.auto.map((f, i) => autoSperrFelder(S, i));
+  const ordW = i => (num(S.auto[i].reihenfolge) > 0 ? num(S.auto[i].reihenfolge) : 99) * 100 + i;
+  const lageNeu = () => { lage.clear(); stapel.forEach((st, i) => st.forEach((nr, j) => lage.set(nr, { i, j }))); };
+  // Kisten, die weg müssen, damit man an Feld i herankommt (günstigster Weg; Kisten in „ohne“ zählen nicht)
+  const zugangWeg = (i, pfad, ohne) => {
+    if (!sperr[i].length) return new Set();
+    let best = null;
+    for (const felder of sperr[i]) {
+      if (felder.some(j => pfad.has(j))) continue;
+      const w = new Set();
+      for (const j of felder) {
+        stapel[j].forEach(n => { if (imAuto.has(n) && !ohne.has(n)) w.add(n); });
+        zugangWeg(j, new Set([...pfad, j]), ohne).forEach(n => w.add(n));
+      }
+      if (!best || w.size < best.size) best = w;
+    }
+    return best || new Set();
+  };
+  // Kisten, die für die Kisten in „ziel“ weg müssen (ohne die Zielkisten selbst)
+  const umstellenFuer = ziel => {
+    const weg = new Set();
+    for (const nr of ziel) {
+      const l = lage.get(nr); if (!l || !imAuto.has(nr)) continue;
+      zugangWeg(l.i, new Set([l.i]), ziel).forEach(n => weg.add(n));
+      stapel[l.i].slice(l.j + 1).forEach(n => { if (imAuto.has(n) && !ziel.has(n)) weg.add(n); });
+    }
+    return weg;
+  };
+  // Wohin mit den Kisten im Weg (seit 3.7.15, Wunsch Nutzer 08.12.): oberste zuerst, je Kiste ein Feld, das gerade erreichbar und nicht
+  // voll ist und wo sie nicht wieder im Weg steht. Am liebsten auf leere Felder oder Kisten, die keiner mehr braucht, und nicht vor
+  // Feldern mit noch gebrauchten Kisten. Kein Feld frei → „beiseite“ (feld ''). Die Umstellung wird für die weiteren Schritte übernommen.
+  const umstellenPlanen = (ziel, weg) => {
+    const out = [], offenWeg = new Set(weg);
+    const wegL = [...weg].sort((a, b) => lage.get(b).j - lage.get(a).j || a - b);
+    for (const nr of wegL) {
+      const von = lage.get(nr).i;
+      offenWeg.delete(nr);
+      let bestF = null;
+      for (let f = 0; f < S.auto.length; f++) {
+        const h = Math.round(num(S.auto[f].hoehe)); if (f === von || !(h > 0)) continue;
+        if (stapel[f].filter(n => imAuto.has(n)).length >= h) continue;
+        if (zugangWeg(f, new Set([f]), new Set([...ziel, ...offenWeg])).size) continue;
+        const idx = stapel[von].indexOf(nr);
+        stapel[von].splice(idx, 1); stapel[f].push(nr); lageNeu();
+        const stoert = umstellenFuer(ziel).has(nr);
+        stapel[f].pop(); stapel[von].splice(idx, 0, nr); lageNeu();
+        if (stoert) continue;
+        const deckt = stapel[f].filter(n => imAuto.has(n) && offenVon.get(n) > 0).length;
+        const vorFeld = S.auto.reduce((s, g, gi) => s + (sperr[gi].some(w => w.includes(f)) ? stapel[gi].filter(n => imAuto.has(n) && offenVon.get(n) > 0).length : 0), 0);
+        const w = [deckt, vorFeld, stapel[f].filter(n => imAuto.has(n)).length, ordW(f)];
+        const d = bestF ? w.findIndex((x, i) => x !== bestF.w[i]) : -1;
+        if (!bestF || (d >= 0 && w[d] < bestF.w[d])) bestF = { f, w };
+      }
+      if (bestF) { stapel[von].splice(stapel[von].indexOf(nr), 1); stapel[bestF.f].push(nr); lageNeu(); out.push({ nr, feld: S.auto[bestF.f].name }); }
+      else out.push({ nr, feld: '' });
+    }
+    return out;
+  };
+  const nrSort = o => (o.teilVon || o.nr) + (o.teilVon ? (o.teilNr || 2) / 1000 : 0);
+  const liste = [];
+  const tisch = offen.filter(o => !braucht.get(o.nr).size).sort((a, b) => nrSort(a) - nrSort(b));
+  tisch.forEach(o => liste.push({ o, kisten: [], umstellen: [], nurTisch: true }));
+  let rest = offen.filter(o => braucht.get(o.nr).size);
+  while (rest.length) {
+    let best = null;
+    const vz = vorzug && liste.length === tisch.length ? rest.find(o => o.nr === vorzug) : null;
+    for (const o of vz ? [vz] : rest) {
+      const ziel = braucht.get(o.nr), weg = umstellenFuer(ziel);
+      const frei = [...ziel].filter(nr => offenVon.get(nr) === 1).length;
+      const vorne = Math.min(...[...ziel].map(nr => lage.has(nr) ? ordW(lage.get(nr).i) : 99999));
+      const w = [weg.size, -frei, vorne, nrSort(o)];
+      const d = best ? w.findIndex((x, i) => x !== best.w[i]) : -1;
+      if (!best || (d >= 0 && w[d] < best.w[d])) best = { o, w, weg };
+    }
+    const ziel = braucht.get(best.o.nr);
+    const umstellenZiel = best.weg.size ? umstellenPlanen(ziel, best.weg) : [];
+    liste.push({ o: best.o, kisten: [...ziel].sort((a, b) => a - b), umstellen: [...best.weg].sort((a, b) => a - b), umstellenZiel, nurTisch: false });
+    for (const nr of ziel) { offenVon.set(nr, offenVon.get(nr) - 1); if (!(offenVon.get(nr) > 0) && wirdLeer(nr)) imAuto.delete(nr); }
+    rest = rest.filter(o => o !== best.o);
+  }
+  liste.forEach((x, i) => { x.schritt = i + 1; });
+  return { aktiv: true, liste, draussen };
+}
+// Umstellen übernehmen (seit 3.7.15): Kisten, die schon draußen sind (Hack, leer), verlieren ihren Platz im Ziel-Feld, dann kommen die
+// umgestellten Kisten oben drauf. Gibt Fehlertexte zurück.
+function umstellenUebernehmen(S, tierName, umstellenZiel, draussen) {
+  const rows = kistenKontext(S, tierName).rows, fehler = [], raus = new Set(draussen || []);
+  const felder = new Set((umstellenZiel || []).filter(u => u.feld).map(u => u.feld));
+  for (const f of felder) for (const nr of autoStapel(S, rows, f)) if (raus.has(nr)) kisteStellen(S, rows, nr, '');
+  for (const u of umstellenZiel || []) if (u.feld) { const e = kisteStellen(S, rows, u.nr, u.feld); if (e) fehler.push(`K${u.nr}: ${e}`); }
+  return fehler;
+}
 // Tier abgeschlossen: Reste an Hofladen, Kisten leeren
 // Topf (gemeinsame Kisten): alle Tiere des Topfs werden zusammen abgeschlossen
 const abschlussNamen = (S, tierName) => { const c = kistenKontext(S, tierName); return c.topf ? c.t.glieder.slice() : [tierName]; };
@@ -2925,6 +2646,7 @@ function kommissionierung(S, nr) {
     if (!p.key) p.key = (p.hackTisch ? 'H' : p.kiste === null ? '-' : p.kiste) + '|' + p.art;
     p.wiegen = !ohneWiegen(p.art);
     p.ist = (o.komm || {})[p.key] || null;
+    p.spaeter = !p.ist && !!(o.spaeter || {})[p.key];
     p.stkSoll = has(p.stkHand) && p.stkHand > 0 ? Math.round(p.stkHand) : stkSoll(S, p);
   }
   // Anzeige der Menge so, wie bestellt (seit 3.7.3, Wunsch Nutzer): 2 kg → „2 kg“, 4x4 → „4 × 4 Stk“, 16 Stück → „16 Stk“
@@ -3232,6 +2954,15 @@ function standPruefen(x) {
   // Einmalig, nur wenn noch das alte gemeinsame Teilstück in der Liste steht; offene Verweise (Sonderwünsche, Kisten) zeigen danach auf den Bug.
   if (bugNeu) { bugblattTrennen(x); x.settings.bugblatt3711 = true; }
   // seit 3.7.13: Bestellwert aus den Kommissionier-Gewichten – einmalig für Bestellungen ohne Endbetrag nachtragen (Hand-Endbeträge bleiben)
+  // Zugang im Auto (seit 3.7.15, Angabe Nutzer 08.12.): Hack (vorne rechts) ist zuerst raus, dann kommt man über die rechte Tür
+  // direkt an Mitte rechts und vorne Mitte – einmalig, nur wo noch der alte Standardtext steht
+  if (!x.settings.zugang3715) { const neu = { 'Mitte rechts': ['wenn hinten rechts leer', 'wenn vorne rechts oder hinten rechts leer'], 'vorne Mitte': ['wenn Mitte leer', 'wenn vorne rechts leer'] };
+    (Array.isArray(x.auto) ? x.auto : []).forEach(f => { const n = Object.keys(neu).find(k => sameText(k, f.name)); if (n && sameText(f.zugang || '', neu[n][0])) f.zugang = neu[n][1]; }); x.settings.zugang3715 = true; }
+  // seit 3.7.16 (Keep it simple): nur noch ein Notizfeld je Bestellung – die alte „Notiz intern“ wandert einmalig in die Notiz zur Bestellung
+  if (!x.settings.notiz3716) { (x.bestellungen || []).forEach(o => { const n = String(o.notiz || '').trim(); if (n) { const p = String(o.packNotiz || '').trim(); o.packNotiz = p && p.includes(n) ? p : [p, n].filter(Boolean).join('\n'); } o.notiz = ''; }); x.settings.notiz3716 = true; }
+  // seit 3.7.16 (Keep it simple): der alte, berechnete Kistenplan (vor 3.7) ist entfernt – noch vorhandene alte Kistenzeilen einmalig auf
+  // „Kisten von Hand“ umstellen (wie früher der Knopf „Auf Kisten von Hand umstellen“; gewogene kg bleiben als Gewicht erhalten)
+  if (!x.settings.kistenHand3716) { const alt = [...new Set((x.kisten || []).filter(k => !k.hand).map(k => k.tier))]; for (const n of alt) { try { handUmstellen(x, String(n).split(TOPF_SEP)[0]); } catch (e) { console.warn('Umstellen Kisten', n, e); } } x.packplaene = {}; x.settings.kistenHand3716 = true; }
   if (!x.settings.wert3713) { (x.bestellungen || []).forEach(o => { if (!has(o.endbetrag)) wertAktualisieren(x, o); }); x.settings.wert3713 = true; }
   if (!(altSchema >= 9)) {
     // Bäckle bekommt einen Preis (15 €/kg) in der aktuellen und allen kommenden Preislisten, falls dort noch 0 €/kg
@@ -3257,11 +2988,11 @@ function standPruefen(x) {
 }
 
 if (typeof module !== 'undefined') module.exports = {
-  direktAbgeholt, autoStapel, kisteStellen, platzText, num, has, r1, r2, r3, roundUp, fmtNum, fmtIn, fmtKg, fmtEur, fmtDate, parseDate, todayISO, sameText,
+  direktAbgeholt, autoStapel, kisteStellen, autoGepackt, autoGepacktSetzen, kistenOhnePlatz, autoSperrFelder, kommReihenfolge, umstellenUebernehmen, vakStandard, spaeterSetzen, spaeterOffen, spaeterArtikel, beimAbholenDazu, platzText, num, has, r1, r2, r3, roundUp, fmtNum, fmtIn, fmtKg, fmtEur, fmtDate, parseDate, todayISO, sameText,
   art, einheitForm, istOrgan, statSigNeu, teilBleibtEtwas, sonderAnpassen, ganzMehr, nameKey, bezugstermin, erfassungLuecken, statistikGrund, unvollstaendig, topfGemischt, innPickAbgleich, innOkUmschalten, ausbeuteArtikel, qty, sonderOf, specSum, sonderText, ganzArt, ganzStueckKg, ganzWunschFehlt, bugWunsch, bratenTeile, portionenOf, portionOf, vakArtikel, istVak,
   nichtVak, packParse, packGilt, schaetzpreis, bestellText, einzelKg, formFehler, ordersOfTier, nextNr, tier, sgRechnung, yieldArt,
-  tierInfo, lagerVorschlag, lagerOrtText, lagerText, zahlungOffen, offeneZahlungen, statusSetzen, lagerNr, lagerPlatzText, anteilVon, teilZeilen, teilFehlmengen, fehlDetail, fehlKgText, teilVorschlag, bestellungTeilen, mengencheckTier, mengencheck, tierVorschlag, neuVerteilenPlan, neuVerteilenUebernehmen, kistenplaeneAktualisieren, wartelistePassend, wartelistePruefung, tierUmbenennen, kundePflegen, kundenStat, kundenVorschlaege, bestellIndex, ANONYM, kundeLetzte, kundenFrist, inaktiveKunden, kundeAnonymisieren,
-  mengenpruefung, metzgerauftrag, topfTier, topfAus, topfN, ordersOfTopf, tierAnzeige, kistenKontext, abschlussNamen, mengencheckT, TOPF_SEP, packplan, packplanUebernehmen, packplanGruppe, abholGruppe, kistenRows, kistenTiere, SONDERKISTE, bestellFingerabdruck, kistenplanVeraltet, kistenZuruecksetzen, kistenGewogenAnzahl, kistenCalc, tierAbschliessen,
+  tierInfo, lagerVorschlag, lagerOrtText, lagerText, zahlungOffen, offeneZahlungen, statusSetzen, lagerNr, lagerPlatzText, anteilVon, teilZeilen, teilFehlmengen, fehlDetail, fehlKgText, teilVorschlag, bestellungTeilen, mengencheckTier, mengencheck, tierVorschlag, wartelistePassend, wartelistePruefung, tierUmbenennen, kundePflegen, kundenStat, kundenVorschlaege, bestellIndex, ANONYM, kundeLetzte, kundenFrist, inaktiveKunden, kundeAnonymisieren,
+  mengenpruefung, metzgerauftrag, topfTier, topfAus, topfN, ordersOfTopf, tierAnzeige, kistenKontext, abschlussNamen, mengencheckT, TOPF_SEP, abholGruppe, kistenRows, kistenTiere, SONDERKISTE, kistenZuruecksetzen, kistenGewogenAnzahl, kistenCalc, tierAbschliessen,
   wadeFleisch, wadeWunsch, WADE_TEIL, gulAnteilVon, kommEntfernen, bestellungVerschieben, bugblattTrennen, BUGBLATT, kommissionierung, hackZettel, innereien, packliste, hofladenSummen, leererStand, bewegungsdatenLeeren, standPruefen,
   gewogenerWert, wertAktualisieren, werteAuffrischen, terminAbgearbeitet, terminAbgeschlossen, terminArchivBestellungen, terminNochOffen, terminNurNochAbholung, nochOffenText, abholGelbTage, gepacktSeitTagen, abholUeberfaellig, nichtAbgeholt, nochOffenNachAbschluss, archivTiereOffen, zusageText, zusageSetzen, sonderMetzger, terminZiele, zielTermin, zielVon, zielText, zielSetzen, passtAufZiel, terminAuto, naechsterTermin, terminFehlmengen, nrText, vorziehKandidaten, vorziehen, terminObergrenze,
   tierText, termine, terminById, terminAm, istTerminWarte, terminTiere, terminArchivTiere, terminVon, ordersOfTermin, termineAbgleichen, terminBinden, terminAnlegen, terminDatumAendern, terminLoeschen, terminTierZuordnen, terminVorschlag,

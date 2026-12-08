@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.14';
+const APP_VERSION = '3.7.16';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -103,10 +103,8 @@ const NAV = [
   ['bestellungen', 'Bestel&shy;lungen', '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'],
   ['kunden', 'Kunden', '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 21c0-3-2-5-5-5.5"/>'],
   ['termine', 'Abhol&shy;termine', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 15h3"/>'],
-  ['tiere', 'Tiere', '<path d="M4 9c0-3 3-5 8-5s8 2 8 5v4c0 4-3 7-8 7s-8-3-8-7z"/><path d="M2 7l3 2M22 7l-3 2M9 12h.01M15 12h.01M10 16h4"/>'],
   ['schlachttag', 'Schlacht&shy;tag', '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V4h8v3M3 12h18"/>'],
   ['kommissionierung', 'Kommissio&shy;nieren', '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>'],
-  ['hofladen', 'Hofladen', '<path d="M3 9l2-5h14l2 5M4 9v11h16V9M3 9h18M9 20v-6h6v6"/>'],
   ['einstellungen', 'Einstel&shy;lungen', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>']
 ];
 function navRender(aktiv) {
@@ -120,7 +118,7 @@ function render() {
   ui.renderY = window.scrollY;
   ui.acts = {}; ui.ins = {}; clearTimeout(ui.qTimer);
   if (seite !== 'neu' && seite !== 'bestellung') ui.formDirty = false;
-  const navKey = seite === 'bestellung' ? 'bestellungen' : seite === 'kunde' ? 'kunden' : seite === 'tier' || seite === 'archiv' ? 'tiere' : seite === 'termin' ? 'termine' : seite === 'warteliste' ? 'bestellungen' : seite === 'vordrucke' ? 'start' : seite;
+  const navKey = seite === 'bestellung' ? 'bestellungen' : seite === 'kunde' ? 'kunden' : seite === 'tier' || seite === 'archiv' || seite === 'tiere' || seite === 'hofladen' ? 'termine' : seite === 'termin' ? 'termine' : seite === 'warteliste' ? 'bestellungen' : seite === 'vordrucke' ? 'start' : seite;
   navRender(navKey);
   const V = {
     start: viewStart, neu: () => viewBestellung(null, q), bestellung: () => viewBestellung(+teile[1], q), bestellungen: viewBestellungen,
@@ -144,51 +142,8 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => { const el = e.target.closest('[data-in]'); if (el && ui.ins[el.dataset.in]) ui.ins[el.dataset.in](el, e); });
 document.addEventListener('change', e => { const el = e.target.closest('[data-ch]'); if (el && ui.acts[el.dataset.ch]) ui.acts[el.dataset.ch](el, e); });
 
-// ---------- Offene Bestellungen neu verteilen (Vorschau, dann übernehmen) ----------
-// fest: Bestellungen, die abgewählt wurden (bleiben, wo sie sind – z. B. auf der Warteliste)
-async function neuVerteilenDialog(nurWennWechsel, fest = new Set(), hinweis = '') {
-  // mit vielen Bestellungen dauert das Rechnen auf dem Tablet einige Sekunden – vorher sichtbar machen (seit 3.3)
-  if (ui.verteilenLaeuft) return false;
-  ui.verteilenLaeuft = true;
-  kopfStatus('Neu verteilen wird berechnet …'); meldung('Neu verteilen wird berechnet … bitte kurz warten.');
-  let plan;
-  try { await new Promise(r => setTimeout(r, 60)); plan = neuVerteilenPlan(S, fest); }
-  finally { ui.verteilenLaeuft = false; kopfStatus(); clearTimeout(meldTimer); $('#meldung').className = ''; }
-  if (nurWennWechsel && !plan.wechsel.length) return false;
-  const reicht = c => !c ? '' : c === 'ok' ? '<span class="ok">ok</span>' : `<span class="warn">${esc(c)}</span>`;
-  const bleibtNicht = plan.zeilen.filter(z => sameText(z.von, z.nach) && z.check && z.check !== 'ok');
-  const abgew = [...fest].map(nr => S.bestellungen.find(o => o.nr === nr)).filter(Boolean);
-  const zeile = (nr, an, name, eingang, von, nach, check) => `<tr><td class="c"><label class="check"><input type="checkbox" id="vt_${nr}"${an ? ' checked' : ''}></label></td><td class="r fett">${esc(nrText(S.bestellungen.find(o => o.nr === nr) || { nr }))}</td><td>${esc(name)}</td><td>${fmtDate(eingang)}</td><td>${esc(von)}</td><td>→</td><td class="fett">${esc(nach)}</td><td>${check}</td></tr>`;
-  const html = `${hinweis ? `<div class="hinweis">${esc(hinweis)}</div>` : ''}<p>Geprüft: <b>${plan.zeilen.length}</b> offene Bestellungen der Warteliste (ohne Abholtermin), in Reihenfolge des Eingangs. <span class="klein">Bestellungen auf einem Abholtermin bleiben dort – verschoben wird nur nach Rücksprache (Kandidaten zum Vorziehen auf der Termin-Seite).</span> <span class="klein">Zeitfenster: höchstens die eingestellten Tage <b>vor</b> dem Wunschtermin – ohne Wunschtermin vor dem Abholtermin des bisherigen Tiers (nie später). Nur Warteliste ohne Wunschtermin: so früh wie möglich. Gemeinsame Abholung zählt als ein Tier.</span>
-      ${plan.festTiere.length ? `<br><span class="klein">Fest (Kistenplan fertig – nur noch von Hand): ${plan.festTiere.map(esc).join(', ')} · gepackte und bewusst überbelegte Bestellungen bleiben, wo sie sind.</span>` : ''}</p>
-    ${plan.wechsel.length || abgew.length ? `<p><b>${plan.wechsel.length} Bestellung${plan.wechsel.length === 1 ? '' : 'en'} wechseln das Tier</b> <span class="klein">– Häkchen raus = bleibt, wo sie ist (z. B. auf der Warteliste)</span></p>
-    <div class="tabwrap" style="max-height:50vh;overflow:auto"><table class="tab"><thead><tr><th class="c">✓</th><th class="r">Nr.</th><th>Name</th><th>Eingang</th><th>bisher</th><th></th><th>neu</th><th>Mengencheck</th></tr></thead><tbody>
-    ${plan.wechsel.map(z => zeile(z.nr, true, z.name, z.eingang, z.von, z.nach, reicht(z.check))).join('')}
-    ${abgew.map(o => zeile(o.nr, false, o.name, o.eingang, o.tier || 'Warteliste', o.tier || 'Warteliste', '<span class="klein">abgewählt – bleibt</span>')).join('')}
-    </tbody></table></div>` : '<p class="ok"><b>Alles passt – keine Bestellung muss das Tier wechseln.</b></p>'}
-    ${bleibtNicht.length ? `<p class="warn">Weiter „reicht nicht“ (kein Tier passt, bleibt wo sie war): ${bleibtNicht.map(z => 'Nr. ' + esc(nrText(S.bestellungen.find(o => o.nr === z.nr) || { nr: z.nr })) + ' ' + esc(z.name)).join(', ')}</p>` : ''}`;
-  const planHtml = plan.planNeu.length ? `<p class="klein">Kistenplan wird danach automatisch neu berechnet: <b>${plan.planNeu.map(esc).join(', ')}</b> (noch nichts gewogen).</p>` : '';
-  const tageHtml = `<div class="zeile" style="gap:8px;align-items:center;margin:4px 0 8px"><span class="klein">Höchstens</span><input id="vtTage" class="feld zahl" inputmode="numeric" style="width:70px" value="${plan.maxTage}"><span class="klein">Tage vor dem Wunschtermin (ohne: vor dem bisherigen Abholtermin)</span></div>`;
-  const kn = [{ k: 'x', t: plan.wechsel.length ? 'Abbrechen' : 'Schließen' }, { k: 'tage', t: 'Neu prüfen' }];
-  if (plan.wechsel.length) kn.push({ k: 'ok', t: 'Angehakte übernehmen', cls: 'haupt' });
-  const { k, werte } = await dialogFelder('Offene Bestellungen neu verteilen', tageHtml + html + planHtml, kn);
-  if (k !== 'ok' && k !== 'tage') return false;
-  // Auswahl auswerten: abgewählte festhalten, wieder angehakte freigeben
-  const neuFest = new Set(fest);
-  plan.wechsel.forEach(z => { if (werte['vt_' + z.nr] === false) neuFest.add(z.nr); });
-  abgew.forEach(o => { if (werte['vt_' + o.nr] === true) neuFest.delete(o.nr); });
-  const tageNeu = werte.vtTage !== undefined && num(werte.vtTage) !== plan.maxTage;
-  if (tageNeu) { S.settings.verteilenMaxTage = Math.max(0, Math.round(num(werte.vtTage))); speichern(); }
-  const auswahlNeu = neuFest.size !== fest.size || [...neuFest].some(n => !fest.has(n));
-  // Ändert sich Auswahl oder Tage, wird neu gerechnet (die übrigen können dann andere Tiere bekommen) – bitte nochmal ansehen
-  if (k === 'tage' || tageNeu || auswahlNeu) return neuVerteilenDialog(false, neuFest, k === 'ok' ? 'Auswahl geändert – die Verteilung wurde neu berechnet. Bitte kurz prüfen und dann übernehmen.' : '');
-  neuVerteilenUebernehmen(S, plan);
-  const kp = plan.planNeu.length ? kistenplaeneAktualisieren(S, plan.planNeu) : { neu: [], weg: [] };
-  speichern();
-  meldung(`${plan.wechsel.length} Bestellung(en) neu zugeordnet${fest.size ? `, ${fest.size} bleiben wie sie sind` : ''}.` + (kp.neu.length ? ` Kistenplan neu: ${kp.neu.join(', ')}.` : '') + (kp.weg.length ? ` Kisten zurückgesetzt: ${kp.weg.join(', ')}.` : '')); render();
-  return true;
-}
-ui.globalActs = { neuverteilen: () => neuVerteilenDialog(false) };
+// „Offene Bestellungen neu verteilen“ entfällt seit 3.7.16 (Keep it simple): stammte aus der Zeit vor den Abholterminen.
+// Warteliste-Bestellungen kommen einzeln in der Bestellung auf einen Termin.
 
 // ---------- Hilfen für Formulare ----------
 const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
@@ -243,33 +198,12 @@ function tierOptionen(gewaehlt, mitAuto, vorschlag) {
 function viewStart() {
   titel('Übersicht');
   const heute = todayISO();
-  const offen = S.bestellungen.filter(o => (o.status || 'offen') === 'offen').length;
-  const warte = S.bestellungen.filter(o => o.tier === 'Warteliste' && !istTerminWarte(o)).length;
-  const offeneTermine = termine(S).filter(x => x.datum >= heute && !terminTiere(S, x).length && !terminAbgearbeitet(S, x));
   const kommende = tiereSortiert().filter(t => !t.abhol || t.abhol >= isoOf(new Date(Date.now() - 14 * 864e5)));
   const ls = letzteSicherungZeit();
   const tage = ls ? Math.floor((Date.now() - ls) / 864e5) : null;
   let h = '';
-  if (S.bestellungen.length && (tage === null || tage >= (S.settings.sicherungUrl ? 3 : 7)))
-    h += `<div class="hinweis zeile"><div class="platz"><b>Datensicherung:</b> ${tage === null ? 'Es gibt noch keine Sicherung.' : `Letzte Sicherung vor ${tage} Tagen.`} ${S.settings.sicherungUrl ? 'Die automatische Sicherung hat nicht geklappt' + (autoMeta.fehler ? ' (' + esc(autoMeta.fehler) + ')' : '') + '. Bitte ins WLAN gehen oder unter Einstellungen prüfen.' : 'Bitte zu Hause im WLAN eine Sicherung erstellen.'}</div><button class="btn haupt" data-act="sichern">Jetzt sichern</button></div>`;
-  if (!sicherungPw) h += `<div class="hinweis zeile"><div class="platz"><b>Sicherungs-Passwort fehlt:</b> Sicherungen werden jetzt verschlüsselt. Bis ein Passwort festgelegt ist, wird nichts gesichert.</div><a class="btn haupt" href="#/einstellungen/daten">Passwort festlegen</a></div>`;
-  const inaktiv = inaktiveKunden(S).length;
-  if (inaktiv) h += `<div class="hinweis zeile"><div class="platz"><b>Datenschutz:</b> ${inaktiv} Kunde${inaktiv > 1 ? 'n haben' : ' hat'} seit über ${kundenFrist(S)} Jahren nicht bestellt und ${inaktiv > 1 ? 'sollten' : 'sollte'} anonymisiert werden.</div><a class="btn" href="#/einstellungen/daten">Ansehen</a></div>`;
-  // Kistenpläne, die nicht mehr zu den Bestellungen passen
-  const kpGesehen = new Set();
-  for (const n of kistenTiere(S)) { if (kpGesehen.has(n)) continue; abholGruppe(S, n).forEach(x => kpGesehen.add(x)); const v = tier(S, n) && !tier(S, n).archiv ? kistenplanVeraltet(S, n) : null; if (v) h += `<div class="hinweis zeile"><div class="platz"><b>Kistenplan ${esc(tierAnzeige(S, n))}:</b> ${esc(v)} – bitte neu berechnen oder zurücksetzen.</div><a class="btn" href="#/schlachttag/kisten?tier=${encodeURIComponent(n)}">Kisten & Ladeplan</a></div>`; }
-  // Preislisten: kommende neue Bestellzettel / gerade gewechselte Preise
-  const plAkt = preislisteAm(S, heute), plNeu = preislisten(S).find(p => p.ab > heute);
-  if (plNeu) h += `<div class="hinweis zeile"><div class="platz"><b>Neue Preise ab ${fmtDate(plNeu.ab)}:</b> Die Bestellzettel mit den neuen Preisen sind fertig und können schon gedruckt werden.</div><a class="btn" href="#/vordrucke">Vordrucke</a></div>`;
-  else if (plAkt && preislisten(S).length > 1 && plAkt.ab <= heute && plAkt.ab >= isoOf(new Date(Date.now() - 14 * 864e5)))
-    h += `<div class="hinweis zeile"><div class="platz"><b>Seit ${fmtDate(plAkt.ab)} gelten neue Preise:</b> Bitte die neuen Bestellzettel drucken – die alten liegen im Archiv unter Vordrucke.</div><a class="btn" href="#/vordrucke">Vordrucke</a></div>`;
-  if (!ui.dauerhaft) h += `<div class="hinweis klein">Hinweis: Der dauerhafte Speicher ist noch nicht bestätigt. Bitte die App über „Zum Startbildschirm hinzufügen“ installieren – dann löscht Android die Daten nicht von selbst.</div>`;
-  h += `<div class="zeile" style="margin-bottom:16px"><a class="btn haupt" href="#/neu" style="min-height:60px;font-size:19px;padding:0 28px">+ Neue Bestellung</a>
-    <div class="kachel"><div class="gross">${offen}</div><div class="klein">offene Bestellungen</div></div>
-    <div class="kachel"><div class="gross">${warte}</div><div class="klein">auf der Warteliste</div></div>
-    <div class="kachel"><div class="gross">${S.kunden.length}</div><div class="klein">Kunden</div></div>
-    ${nichtAbgeholt(S).length ? '<button class="btn haupt" data-act="abholenGehe" style="min-height:60px;font-size:19px;padding:0 24px">Abholen</button>' : ''}
-    <a class="btn" href="#/vordrucke" style="min-height:60px">🖨 Vordrucke drucken</a></div>`;
+  // seit 3.7.16 (Keep it simple): oben das, was das Team braucht – Abholen und Bezahlung offen; danach Hinweise.
+  // Zahlenkästen, doppelter Knopf „+ Neue Bestellung“ (steht links im Menü) und „Abholtermine ohne Tier“ (stehen unter Abholtermine) entfallen.
   // Abholen / Noch nicht abgeholt (seit 3.7.13, Wunsch Nutzer 28.11.): alle gepackten Bestellungen – auch von abgeschlossenen Tieren –,
   // Suche nach Name oder Nr. → Lagerplatz, Nr., Wert gewogen (Richtwert für die Kasse); gelb nach x Tagen seit dem Packen (Einstellung)
   const na = nichtAbgeholt(S);
@@ -286,7 +220,7 @@ function viewStart() {
         <td class="klein" style="max-width:260px">${o.packNotiz ? `<div class="packnotiz-k">${esc(o.packNotiz)}</div>` : ''}</td>
         <td>${terminTxtO(o)}</td><td class="klein">${o.gepacktAm ? fmtDate(o.gepacktAm) + (tg ? ` <span class="${gelb ? 'warn' : ''}">(seit ${tg} Tag${tg === 1 ? '' : 'en'})</span>` : '') : ''}</td>
         <td class="r"><button class="btn haupt" data-act="abgeholtNa" data-nr="${o.nr}">abgeholt …</button></td></tr>`; }).join('')}
-      </tbody></table></div><p class="klein" style="margin:6px 0 0">Nicht dabei? Dann ist die Bestellung noch nicht gepackt – unter Bestellungen suchen. „Wert gewogen“ = aus den Gewichten beim Kommissionieren (Richtwert für die Kasse), sonst „ca.“ Schätzpreis.</p></div>`;
+      </tbody></table></div><p class="klein" style="margin:6px 0 0">Nicht dabei? Dann ist die Bestellung noch nicht gepackt.</p></div>`;
   }
   // Bezahlung offen: abgeholte Bestellungen, die noch nicht bezahlt sind
   const zo = offeneZahlungen(S);
@@ -298,24 +232,30 @@ function viewStart() {
         <td class="r">${has(o.endbetrag) ? fmtEur(o.endbetrag) : `<span class="klein">ca.</span> ${fmtEur(schaetzpreis(S, o))}`}</td><td class="r"><button class="btn klein haupt" data-act="zbezahlt" data-nr="${o.nr}">bezahlt ✓</button></td></tr>`).join('')}
       </tbody></table></div></div>`;
   }
+  if (S.bestellungen.length && (tage === null || tage >= (S.settings.sicherungUrl ? 3 : 7)))
+    h += `<div class="hinweis zeile"><div class="platz"><b>Datensicherung:</b> ${tage === null ? 'Es gibt noch keine Sicherung.' : `Letzte Sicherung vor ${tage} Tagen.`} ${S.settings.sicherungUrl ? 'Die automatische Sicherung hat nicht geklappt' + (autoMeta.fehler ? ' (' + esc(autoMeta.fehler) + ')' : '') + '. Bitte ins WLAN gehen oder unter Einstellungen prüfen.' : 'Bitte zu Hause im WLAN eine Sicherung erstellen.'}</div><button class="btn haupt" data-act="sichern">Jetzt sichern</button></div>`;
+  if (!sicherungPw) h += `<div class="hinweis zeile"><div class="platz"><b>Sicherungs-Passwort fehlt:</b> Sicherungen werden jetzt verschlüsselt. Bis ein Passwort festgelegt ist, wird nichts gesichert.</div><a class="btn haupt" href="#/einstellungen/daten">Passwort festlegen</a></div>`;
+  const inaktiv = inaktiveKunden(S).length;
+  if (inaktiv) h += `<div class="hinweis zeile"><div class="platz"><b>Datenschutz:</b> ${inaktiv} Kunde${inaktiv > 1 ? 'n haben' : ' hat'} seit über ${kundenFrist(S)} Jahren nicht bestellt und ${inaktiv > 1 ? 'sollten' : 'sollte'} anonymisiert werden.</div><a class="btn" href="#/einstellungen/daten">Ansehen</a></div>`;
+  // Preislisten: kommende neue Bestellzettel / gerade gewechselte Preise
+  const plAkt = preislisteAm(S, heute), plNeu = preislisten(S).find(p => p.ab > heute);
+  if (plNeu) h += `<div class="hinweis zeile"><div class="platz"><b>Neue Preise ab ${fmtDate(plNeu.ab)}:</b> Die Bestellzettel mit den neuen Preisen sind fertig und können schon gedruckt werden.</div><a class="btn" href="#/vordrucke">Vordrucke</a></div>`;
+  else if (plAkt && preislisten(S).length > 1 && plAkt.ab <= heute && plAkt.ab >= isoOf(new Date(Date.now() - 14 * 864e5)))
+    h += `<div class="hinweis zeile"><div class="platz"><b>Seit ${fmtDate(plAkt.ab)} gelten neue Preise:</b> Bitte die neuen Bestellzettel drucken – die alten liegen im Archiv unter Vordrucke.</div><a class="btn" href="#/vordrucke">Vordrucke</a></div>`;
+  if (!ui.dauerhaft) h += `<div class="hinweis klein">Hinweis: Der dauerhafte Speicher ist noch nicht bestätigt. Bitte die App über „Zum Startbildschirm hinzufügen“ installieren – dann löscht Android die Daten nicht von selbst.</div>`;
   // Zusagen fehlen bei Terminen in den nächsten 21 Tagen
   const ohneZusage = termine(S).filter(x => x.datum >= heute && x.datum <= isoOf(new Date(Date.now() + 21 * 864e5)) && !terminAbgearbeitet(S, x) && (!x.zusageSchlachter || !x.zusageMetzger) && (terminTiere(S, x).length || ordersOfTermin(S, x).length));
   if (ohneZusage.length) h += `<div class="hinweis"><b>Zusagen fehlen:</b> ${ohneZusage.map(x => `<a href="#/termin/${esc(x.id)}">${fmtDate(x.datum)}</a> – ${[!x.zusageSchlachter ? 'Schlachter' : '', !x.zusageMetzger ? 'Metzger' : ''].filter(Boolean).join(' und ')}`).join(' · ')}</div>`;
   if (ui.letzteNr) h += `<p class="klein">Zuletzt gespeichert: <a href="#/bestellung/${ui.letzteNr}">Bestellung Nr. ${esc(nrText(S.bestellungen.find(x => x.nr === ui.letzteNr) || { nr: ui.letzteNr }))}</a></p>`;
-  if (offeneTermine.length) {
-    h += `<h2>Abholtermine ohne Tier</h2><div class="raster">` + offeneTermine.map(x => { const os = ordersOfTermin(S, x); return `<div class="karte tierkarte" data-act="termin" data-id="${esc(x.id)}">
-      <div class="kopfz"><span class="name">${fmtDate(x.datum)}</span><span class="klein">noch kein Tier</span></div>${x.notiz ? `<div class="klein">${esc(x.notiz)}</div>` : ''}
-      <div class="klein">${os.length} Bestellung${os.length === 1 ? '' : 'en'} · ${fmtNum(os.reduce((s, o) => s + num(o.pakete), 0))} Genusspakete</div>${zusageZeile(x)}<div class="klein">Gewichtsvorschlag ansehen →</div></div>`; }).join('') + '</div>';
-  }
   h += `<h2>Tiere</h2>`;
   if (!kommende.length) h += `<div class="karte">Noch keine Tiere angelegt. <a href="#/tier/neu">Tier anlegen</a></div>`;
   h += '<div class="raster">' + kommende.map(tierKarte).join('') + '</div>';
+  h += `<p style="margin-top:16px"><a class="btn" href="#/vordrucke">🖨 Vordrucke drucken</a></p>`;
   inhalt().innerHTML = h;
   ui.acts.sichern = async () => { if (S.settings.sicherungUrl) { const r = await autoSicherung(true); if (r.ok) { meldung('Sicherung in Google Drive abgelegt: ' + r.datei); render(); return; } meldung('Google-Drive-Sicherung fehlgeschlagen: ' + (r.fehler || r.uebersprungen), true); } sicherungErstellen(true); };
   ui.acts.tier = el => gehe('#/schlachttag/menge?tier=' + encodeURIComponent(el.dataset.t));
   ui.acts.termin = el => gehe('#/termin/' + encodeURIComponent(el.dataset.id));
   ui.acts.zbest = el => gehe('#/bestellung/' + el.dataset.nr);
-  ui.acts.abholenGehe = () => { const k = $('#abholkarte'); if (k) { k.scrollIntoView({ block: 'start' }); const f = $('#abholSuche'); if (f) f.focus(); } };
   ui.acts.abgeholtNa = async el => { const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return; if (await abholDialog(o)) { ui.abholSuche = ''; speichern(); meldung(`Nr. ${nrText(o)} abgeholt${o.zahlungOffen ? ' – Bezahlung offen' : ''}.`); render(); } };
   const aSuch = $('#abholSuche');
   if (aSuch) {
@@ -415,7 +355,7 @@ function viewBestellung(nr, q, vorlage) {
     // Termin hat schon ein Tier → Bestellung gleich auf das Tier (seit 3.6; vorher landete sie als „Termin ohne Tier“ und fehlte beim Tier)
     if (q && q.get('termin') && terminById(S, q.get('termin'))) { const gl = terminTiere(S, terminById(S, q.get('termin'))); if (gl.length) o.tier = gl[0].name; else { o.tier = 'Warteliste'; o.termin = q.get('termin'); } }
   }
-  ui.o = o; ui.formDirty = false; ui.formVors = null; clearTimeout(ui.formTimer);
+  ui.o = o; ui.formDirty = false; ui.packZeigen = false; ui.formVors = null; clearTimeout(ui.formTimer);
   titel(nr ? `Bestellung Nr. ${nrText(o)}` : 'Neue Bestellung');
   const st = S.settings;
   const artRows = S.artikel.map((a, i) => {
@@ -428,11 +368,13 @@ function viewBestellung(nr, q, vorlage) {
       <td style="width:86px">${kgArt ? `<input class="feld zahl" inputmode="numeric" data-in="pos" data-f="g" value="${has(p.g) ? fmtIn(p.g, 0) : ''}" placeholder="g">` : ''}</td>
       <td style="width:96px"><input class="feld zahl" inputmode="decimal" data-in="pos" data-f="menge" value="${has(p.menge) ? fmtIn(p.menge, 3) : ''}" placeholder="${eh === 'kg' ? 'kg' : eh}"></td>
       <td class="einh">${eh === 'Btl' ? `Btl<br><span class="klein">à ${a.beutelG} g</span>` : eh}</td>
-      <td style="width:150px">${kgArt ? `<input class="feld klein" data-in="pos" data-f="pack" value="${esc(p.pack || '')}" placeholder="${a.name === HACK ? 'z. B. 2x500+700' : a.name === 'Rouladen' ? 'z. B. 4+4 Stk' : ''}"><div class="klein packinfo">${(() => { const r = p.pack ? packParse(S, a, p.pack) : null; return r ? esc(r.fehler || '= ' + r.text) : ''; })()}</div>` : ''}</td>
+      <td class="packspalte" style="width:150px">${kgArt ? `<input class="feld klein" data-in="pos" data-f="pack" value="${esc(p.pack || '')}" placeholder="${a.name === HACK ? 'z. B. 2x500+700' : a.name === 'Rouladen' ? 'z. B. 4+4 Stk' : ''}"><div class="klein packinfo">${(() => { const r = p.pack ? packParse(S, a, p.pack) : null; return r ? esc(r.fehler || '= ' + r.text) : ''; })()}</div>` : ''}</td>
       <td class="c">${a.amStueck ? `<label class="check"><input type="checkbox" data-in="pos" data-f="amStueck"${p.amStueck ? ' checked' : ''}></label>` : ''}</td>
-      <td class="c"><label class="check"><input type="checkbox" data-in="pos" data-f="vak"${istVak(o.pos[a.name] || {}) ? ' checked' : ''}></label></td>
+      <td class="c"><label class="check"><input type="checkbox" data-in="pos" data-f="vak"${istVak(o.pos[a.name] || { vak: vakStandard(a.name) }) ? ' checked' : ''}></label></td>
     </tr>`;
   }).join('');
+  // „Packungen“ (z. B. 2x500+700) nur auf Antippen bzw. wenn schon etwas drinsteht (seit 3.7.16, Keep it simple)
+  const packAn = ui.packZeigen || Object.values(o.pos || {}).some(p => p && p.pack);
   const sonderRows = () => (o.sonder.length ? o.sonder : []).map((s, i) => sonderZeile(s, i)).join('');
   const letzte = !nr && o.name ? letzteBestellungVon(o.name) : null;
   inhalt().innerHTML = `
@@ -456,11 +398,10 @@ function viewBestellung(nr, q, vorlage) {
       </div>
       <div class="karte"><h3 style="margin-top:0">Tier & Termin</h3>
         <div class="formraster">
-          <label class="f">Wunschtermin <span class="klein">(leer = nächster Abholtermin; sonst Termin höchstens ${has(S.settings.verteilenMaxTage) ? num(S.settings.verteilenMaxTage) : 5} Tage davor)</span><input class="feld" type="date" data-in="kopf" data-f="wunsch" value="${esc(o.wunsch)}"></label>
+          <label class="f">Wunschtermin <span class="klein">(leer = nächster Termin)</span><input class="feld" type="date" data-in="kopf" data-f="wunsch" value="${esc(o.wunsch)}"></label>
           <label class="f">Abholtermin / Tier<select class="feld" id="tierwahl" data-in="kopf" data-f="tier"></select></label>
-          <label class="zeile ganz" style="gap:10px;align-items:center"><input type="checkbox" data-in="frueher" style="width:26px;height:26px"${o.frueher ? ' checked' : ''}> <b>früher möglich</b> <span class="klein">– Kunde könnte auch früher abholen (Kandidat, wenn ein Tier dazwischenkommt; wird nie automatisch vorgezogen)</span></label>
+          <label class="zeile ganz" style="gap:10px;align-items:center"><input type="checkbox" data-in="frueher" style="width:26px;height:26px"${o.frueher ? ' checked' : ''}> <b>früher möglich</b> <span class="klein">– Kunde könnte auch früher abholen</span></label>
           <div class="ganz klein" id="tierinfo"></div>
-          <label class="f ganz">Notiz intern<input class="feld" data-in="kopf" data-f="notiz" value="${esc(o.notiz)}" placeholder="nur Bestellbezogenes – keine Gesundheitsangaben"></label>
         </div>
       </div>
       <div class="karte"><h3 style="margin-top:0">Genusspakete <span class="klein">(ca. ${fmtNum(paketGewicht(S), 1)} kg, ${fmtEur(paketPreisKg(S, preislisteAm(S, preisDatum(S, o))))}/kg)</span></h3><div class="klein" style="margin:-4px 0 8px">${esc(paketListe(S).map(p => (num(p.anzahl) > 1 ? fmtNum(p.anzahl) + ' ' : fmtNum(num(p.anzahl) * paketG(S, p) / 1000, 2) + ' kg ') + p.art).join(' · '))}</div>
@@ -469,17 +410,17 @@ function viewBestellung(nr, q, vorlage) {
           <div><div class="klein fett">davon vakuumiert (${fmtEur(vakPreisPaket(S, preislisteAm(S, preisDatum(S, o))))})</div><div class="stepper"><button data-act="step" data-f="pakVak" data-d="-1">−</button><input class="feld zahl" inputmode="numeric" data-in="kopf" data-f="pakVak" value="${num(o.pakVak) || ''}"><button data-act="step" data-f="pakVak" data-d="1">+</button></div></div>
         </div>
       </div>
-      <div class="karte"><label class="f ganz"><span class="fett">Notiz zur Bestellung</span> <span class="klein">– erscheint beim Kommissionieren und in der Abholliste Lagerplatz</span><textarea class="feld" rows="2" data-in="kopf" data-f="packNotiz" placeholder="z. B. „Steak in 2er-Packungen“, „holt Nachbar ab“">${esc(o.packNotiz || '')}</textarea></label>${kommVermerke(o).length ? `<div class="packnotiz" style="margin-top:10px"><span class="klein">Vermerke vom Kommissionieren (Abweichung zum Soll)</span><div>${kommVermerke(o).map(esc).join('<br>')}</div></div>` : ''}</div>
+      <div class="karte"><label class="f ganz"><span class="fett">Notiz</span> <span class="klein">– steht beim Kommissionieren und auf der Abholliste</span><textarea class="feld" rows="2" data-in="kopf" data-f="packNotiz" placeholder="z. B. „Steak in 2er-Packungen“, „holt Nachbar ab“ – keine Gesundheitsangaben">${esc(o.packNotiz || '')}</textarea></label>${kommVermerke(o).length ? `<div class="packnotiz" style="margin-top:10px"><span class="klein">Vermerke vom Kommissionieren (Abweichung zum Soll)</span><div>${kommVermerke(o).map(esc).join('<br>')}</div></div>` : ''}</div>
       <div class="karte"><h3 style="margin-top:0">Sonderwünsche <span class="klein">– macht der Metzger separat</span></h3>
-        <div class="klein" style="margin-bottom:6px">z. B. Hackfleisch 2000 g „besonders mager“ (bei Hackfleisch darunter auswählen: fettig zählt zur Hälfte als Siedfleisch, mager als Bugstück). Die Menge gehört trotzdem rechts mit in die Bestellung. Nur den Wunsch eintragen, keine Gründe wie Krankheiten.</div>
+        <div class="klein" style="margin-bottom:6px">z. B. Hackfleisch 2000 g „besonders mager“. Menge trotzdem rechts mitbestellen. Keine Gründe wie Krankheiten.</div>
         <div id="sonderliste">${sonderRows()}</div>
         <button class="btn klein" data-act="sonderNeu">+ Sonderwunsch</button>
       </div>
     </div>
     <div class="karte">
       <h3 style="margin-top:0">Einzelartikel</h3>
-      <div class="klein" style="margin-bottom:6px">Anzahl × g ergibt die Menge automatisch (z. B. 6 × 500 g). Verschiedene Packungen unter „Packungen“, z. B. 2x500+2x700 oder 4+4 Stk. Nur Anzahl (z. B. 4 Rostbraten): kg werden über das Stückgewicht geschätzt. <b>Vakuumieren ist bei allen Einzelartikeln vorbelegt (kostenlos)</b> – Haken bei „vak.“ rausnehmen, wenn nicht vakuumiert werden soll.</div>
-      <table class="tab art-tab"><thead><tr><th>Artikel</th><th class="r">Anzahl</th><th class="r">× g</th><th class="r">= Menge</th><th></th><th>Packungen <span class="klein">(frei)</span></th><th class="c">am Stück</th><th class="c">vak.</th></tr></thead><tbody>${artRows}</tbody></table>
+      <div class="zeile klein" style="margin-bottom:6px;gap:10px;align-items:center"><span class="platz">Anzahl × g oder Menge eintragen. „vak.“ ist vorbelegt (kostenlos).</span>${packAn ? '' : '<button class="btn klein" data-act="packZeigen">Verschiedene Packungen …</button>'}</div>
+      <table class="tab art-tab${packAn ? '' : ' ohnepack'}"><thead><tr><th>Artikel</th><th class="r">Anzahl</th><th class="r">× g</th><th class="r">= Menge</th><th></th><th class="packspalte">Packungen</th><th class="c">am Stück</th><th class="c">vak.</th></tr></thead><tbody>${artRows}</tbody></table>
       <div class="summenleiste"><div class="platz" id="summe"></div>
         <button class="btn" data-act="leeren">${nr ? 'Abbrechen' : 'Leeren'}</button>
         <button class="btn haupt" data-act="speichern" style="min-width:160px">Speichern</button></div>
@@ -541,7 +482,7 @@ function viewBestellung(nr, q, vorlage) {
     ui.fehlDetail = fd;
     if (fd && fd.ok && ti) $('#tierinfo').innerHTML = ti + ' · Mengencheck <span class="ok">ok</span>';
     const ueb = !!o.ueberbelegt && !!fd && !fd.ok;
-    $('#mcheck').innerHTML = !fd || fd.ok ? '' : `<div class="${ueb ? 'hinweis' : 'fehlerbox'} mcheck"><b>${ueb ? `Bewusst überbelegt bei ${esc(fd.tier)}` : `Mengencheck ${esc(fd.tier)}: reicht nicht`}</b>${ueb ? ' <span class="klein">– bleibt bei diesem Tier, wird beim Neu-Verteilen nicht verschoben</span>' : ''}
+    $('#mcheck').innerHTML = !fd || fd.ok ? '' : `<div class="${ueb ? 'hinweis' : 'fehlerbox'} mcheck"><b>${ueb ? `Bewusst überbelegt bei ${esc(fd.tier)}` : `Mengencheck ${esc(fd.tier)}: reicht nicht`}</b>${ueb ? ' <span class="klein">– bleibt bei diesem Tier</span>' : ''}
       ${fd.obergrenze ? `<div class="klein">Tier steht noch nicht fest – gerechnet mit einem ${esc(fd.obergrenze.typ)}n mit ${fmtNum(fd.obergrenze.sg)} kg (größtes übliches Tier).</div>` : ''}${mcheckTabelle(fd)}
       <div class="zeile" style="gap:8px;margin-top:8px;flex-wrap:wrap">${ueb ? '<button class="btn" data-act="ueberbelegen" data-w="0">Überbelegung aufheben</button>' : `${fd.zeilen.length ? '<button class="btn" data-act="kuerzen">Auf verfügbare Menge kürzen</button>' : ''}${nr && fd.zeilen.length ? '<button class="btn" data-act="teilen">Rest auf späteren Termin (Teilen …)</button>' : ''}<button class="btn braun" data-act="ueberbelegen" data-w="1">Bewusst überbelegen – hier lassen</button><span class="klein platz">Ist der Kunde mit weniger einverstanden, kürzen und speichern – sonst beim Speichern: alles auf den nächsten Termin oder Teilbestellung mit Rest auf einem späteren Termin.</span>`}</div></div>`;
   };
@@ -591,7 +532,7 @@ function viewBestellung(nr, q, vorlage) {
   kdBox().addEventListener('pointerdown', e => { const d = e.target.closest('.kdv'); if (d) { e.preventDefault(); kdWaehlen(+d.dataset.i); } });
   ui.ins.pos = el => {
     const a = S.artikel[+el.closest('tr').dataset.i]; const f = el.dataset.f;
-    const p = o.pos[a.name] = o.pos[a.name] || { vak: true };
+    const p = o.pos[a.name] = o.pos[a.name] || { vak: vakStandard(a.name) };
     const tr = el.closest('tr'), feldEl = n => $(`[data-f=${n}]`, tr);
     if (el.type === 'checkbox') p[f] = el.checked;
     else if (f === 'pack') {
@@ -606,13 +547,14 @@ function viewBestellung(nr, q, vorlage) {
       p[f] = el.value.trim() === '' ? null : num(el.value);
       if (['menge', 'anzahl', 'g'].includes(f) && p.pack) { delete p.pack; if (feldEl('pack')) { feldEl('pack').value = ''; feldEl('pack').classList.remove('fehlerfeld'); } }
     }
-    if (!has(p.menge) && !has(p.anzahl) && !has(p.g) && !p.pack && !p.amStueck && p.vak !== false) delete o.pos[a.name];
+    if (!has(p.menge) && !has(p.anzahl) && !has(p.g) && !p.pack && !p.amStueck && istVak(p) === vakStandard(a.name)) delete o.pos[a.name];
     ui.formDirty = true; aktualisieren();
   };
   ui.acts.step = el => {
     const f = el.dataset.f; o[f] = Math.max(0, num(o[f]) + num(el.dataset.d));
     $(`[data-in=kopf][data-f=${f}]`).value = o[f] || ''; ui.formDirty = true; aktualisieren();
   };
+  ui.acts.packZeigen = el => { ui.packZeigen = true; $('.art-tab').classList.remove('ohnepack'); el.remove(); };
   ui.acts.sonderNeu = () => { o.sonder.push({ art: '', menge: null, wunsch: '' }); $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); ui.formDirty = true; };
   ui.acts.sonderWeg = async el => { const s0 = o.sonder[+el.dataset.i]; if (s0 && s0.art && !(await frage('Sonderwunsch entfernen', `Sonderwunsch <b>${esc(s0.art)}</b>${s0.wunsch ? ' – ' + esc(s0.wunsch) : ''} aus der Bestellung nehmen?`, 'Entfernen', 'Abbrechen', 'rot'))) return; o.sonder.splice(+el.dataset.i, 1); $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); ui.formDirty = true; aktualisieren(); };
   ui.ins.sonder = el => {
@@ -628,7 +570,7 @@ function viewBestellung(nr, q, vorlage) {
     s.menge = sonderMengeIntern(s);
     // ganzes Stück: steht rechts noch nichts, die geschätzte Menge dort eintragen
     if (s.ganz && s.menge > 0 && !(qty(S, o, s.art) > 0)) {
-      const p = o.pos[s.art] = o.pos[s.art] || { vak: true }; p.menge = r1(Math.max(0.1, s.menge)); p.anzahl = null; p.g = null;
+      const p = o.pos[s.art] = o.pos[s.art] || { vak: vakStandard(s.art) }; p.menge = r1(Math.max(0.1, s.menge)); p.anzahl = null; p.g = null;
       const inp = $(`tr[data-i="${S.artikel.findIndex(a => a.name === s.art)}"] [data-f=menge]`); if (inp) inp.value = fmtIn(p.menge, 3);
     }
     if (neuZeichnen) $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join('');
@@ -858,7 +800,7 @@ function viewBestellungen() {
       }).join('') + '</tbody></table></div>';
     $('#anzahl').textContent = `${os.length} Bestellung${os.length === 1 ? '' : 'en'}` + (imArchiv ? ` · ${imArchiv} weitere im Archiv (Häkchen „mit Archiv“)` : '');
   };
-  inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">Bestellungen</h1><button class="btn" data-act="neuverteilen">Offene neu verteilen …</button><a class="btn" href="#/warteliste">Prüfliste Warteliste (${S.bestellungen.filter(o => o.tier === 'Warteliste' && o.name && !istTerminWarte(o)).length})</a><a class="btn haupt" href="#/neu">+ Neue Bestellung</a></div>
+  inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">Bestellungen</h1></div>
     <div class="suchzeile">
       <input class="feld" type="search" placeholder="Suchen: Name, Telefon oder Nr." data-in="q" value="${esc(F.q)}">
       <select class="feld" data-ch="ft" style="max-width:260px">${opt('', 'alle Tiere', !F.tier)}${termine(S).filter(x => x.datum >= isoOf(new Date(Date.now() - 14 * 864e5))).map(x => opt('termin:' + x.id, 'Abholtermin ' + fmtDate(x.datum), F.tier === 'termin:' + x.id)).join('')}${tiereSortiert().map(t => opt(t.name, t.name, F.tier === t.name)).join('')}${opt('Warteliste', 'Warteliste (ohne Termin)', F.tier === 'Warteliste')}</select>
@@ -966,7 +908,7 @@ function viewTiere() {
     ${ts.map(t => { const i = info.get(t); return `<tr class="klick ${i.reichtNicht ? 'rot' : ''}" data-act="oeffnen" data-t="${esc(t.name)}"><td class="fett">${esc(t.name)}</td><td>${esc(t.typ)}</td><td>${esc(t.notiz)}</td><td>${fmtDate(t.schlacht)}</td><td>${fmtDate(t.abhol) || 'offen'}</td><td class="r">${fmtNum(i.sg)}${num(t.sg) ? '' : ' <span class="klein">(Std.)</span>'}</td><td class="r">${fmtNum(i.paketKg, 1)} kg</td><td class="r">${fmtNum(i.pakete)} / <b class="${i.frei < 0 ? 'warn' : ''}">${fmtNum(i.frei)}</b></td><td class="r">${i.anzahl}</td><td>${i.reichtNicht ? `<span class="marke rot">${i.reichtNicht} reicht nicht</span>` : i.anzahl ? '<span class="marke gruen">ok</span>' : ''}</td></tr>`; }).join('')}
     </tbody></table></div>`;
   };
-  inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">Tiere</h1><button class="btn" data-act="neuverteilen">Offene Bestellungen neu verteilen …</button><a class="btn" href="#/archiv">Archiv (${S.tiere.filter(t => t.archiv).length})</a><a class="btn haupt" href="#/tier/neu">+ Neues Tier</a></div>
+  inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">Tiere</h1><a class="btn" href="#/termine">Abholtermine</a><a class="btn" href="#/archiv">Archiv (${S.tiere.filter(t => t.archiv).length})</a><a class="btn haupt" href="#/tier/neu">+ Neues Tier</a></div>
     <div class="suchzeile"><input class="feld" type="search" placeholder="Suchen: Name, Ohrmarke, Notiz, Typ oder Datum" data-in="tq" value="${esc(ui.tfilter)}"></div><div id="liste"></div>`;
   ui.ins.tq = el => { ui.tfilter = el.value; clearTimeout(ui.qTimer); ui.qTimer = setTimeout(() => { if ($('#liste')) liste(); }, 250); };
   ui.acts.sort = el => { sortKlick(ST, el.dataset.k, ['sg', 'paket', 'frei', 'anzahl']); liste(); };
@@ -991,15 +933,21 @@ function viewTier(name, q) {
     <label class="f">Typ<select class="feld" data-in="t" data-f="typ">${['Rind', 'Bulle'].map(x => opt(x, x, t.typ === x)).join('')}</select></label>
     <label class="f">Schlachtgewicht (kg, leer = Standard ${fmtNum(t.typ === 'Bulle' ? S.settings.sgBulle : S.settings.sgRind)})<input class="feld zahl" inputmode="decimal" data-in="t" data-f="sg" value="${has(t.sg) ? fmtIn(t.sg, 1) : ''}"></label>
     <label class="f">Schlachttermin<input class="feld" type="date" data-in="t" data-f="schlacht" value="${esc(t.schlacht || '')}"></label>
-    <label class="f">Abholtermin<input class="feld" type="date" id="tabhol" data-in="t" data-f="abhol" value="${esc(t.abhol || '')}"></label>
-    ${t0 && t0.archiv ? '' : `<label class="f">… oder Abholtermin wählen<select class="feld" data-ch="tterm">${opt('', '– Termin aus der Liste –', true)}${termine(S).filter(x => x.datum >= todayISO()).map(x => { const n = terminTiere(S, x).filter(y => y !== t0).length; return opt(x.datum, `${fmtDate(x.datum)}${n ? ' – mit ' + terminTiere(S, x).filter(y => y !== t0).map(y => y.name).join(' + ') : ' – noch ohne Tier'}${x.notiz ? ' (' + x.notiz + ')' : ''}`, false); }).join('')}</select></label>`}
+    ${(() => { // seit 3.7.16 (Keep it simple): Abholtermin nur noch als Auswahl (vorher Datumsfeld + Auswahl)
+      const zuk = termine(S).filter(x => x.datum >= todayISO()), hat = !t.abhol || zuk.some(x => x.datum === t.abhol);
+      return `<label class="f">Abholtermin<select class="feld" id="tabhol" data-ch="tterm"${t0 && t0.archiv ? ' disabled' : ''}>${opt('', '– noch offen –', !t.abhol)}${hat ? '' : opt(t.abhol, fmtDate(t.abhol), true)}${zuk.map(x => { const n = terminTiere(S, x).filter(y => y !== t0); return opt(x.datum, `${fmtDate(x.datum)}${n.length ? ' – mit ' + n.map(y => y.name).join(' + ') : ' – noch ohne Tier'}${x.notiz ? ' (' + x.notiz + ')' : ''}`, x.datum === t.abhol); }).join('')}${t0 && t0.archiv ? '' : opt('neu', 'anderes Datum …', false)}</select></label>`; })()}
     <label class="f ganz">Kommentar / Notizen<textarea class="feld" rows="3" data-in="t" data-f="kommentar" placeholder="z. B. sehr fett, Bug klein ausgefallen">${esc(t.kommentar || '')}</textarea></label>
     ${neu ? '' : `<label class="zeile ganz" style="gap:10px"><input type="checkbox" data-in="t" data-f="ohneStatistik" style="width:24px;height:24px"${t.ohneStatistik ? ' checked' : ''}> nicht in die Ausbeute-Statistik übernehmen <span class="klein">(z. B. Ausreißer)</span></label>`}
    </div><div class="hinweis" style="margin-top:14px;margin-bottom:0">${info()}</div>
    <div class="knopfleiste" style="margin-top:14px"><button class="btn haupt" data-act="speichern">Speichern</button>${neu ? '' : t0.archiv ? `<button class="btn" data-act="zurueck">Aus dem Archiv holen</button><button class="btn rot" data-act="loeschen">Löschen</button>` : `<a class="btn" href="#/schlachttag/menge?tier=${encodeURIComponent(t.name)}">Mengenprüfung</a><a class="btn" href="#/neu?tier=${encodeURIComponent(t.name)}">+ Bestellung für dieses Tier</a><button class="btn" data-act="archiv">Ins Archiv</button><button class="btn rot" data-act="loeschen">Löschen</button>`}</div></div>
    <div>${neu ? '' : tierBestellListe(t.name)}</div></div>
    ${neu ? '' : tierAusbeuteHtml(t0)}`;
-  ui.acts.tterm = el => { if (!el.value) return; t.abhol = el.value; $('#tabhol').value = el.value; };
+  ui.acts.tterm = async el => {
+    if (el.value !== 'neu') { t.abhol = el.value; return; }
+    const { k, werte } = await dialogFelder('Anderes Abholdatum', '<label class="f">Datum der Abholung<input class="feld" type="date" id="tneu"></label>', [{ k: 'x', t: 'Abbrechen' }, { k: 'ok', t: 'Übernehmen', cls: 'haupt' }]);
+    if (k === 'ok' && werte.tneu) { t.abhol = werte.tneu; if (![...el.options].some(o => o.value === t.abhol)) el.insertAdjacentHTML('afterbegin', opt(t.abhol, fmtDate(t.abhol), false)); }
+    el.value = t.abhol || '';
+  };
   ui.ins.t = el => { const f = el.dataset.f; t[f] = el.type === 'checkbox' ? el.checked : f === 'sg' ? (el.value.trim() ? num(el.value) : null) : el.value; };
   ui.acts.archiv = async () => {
     if (!(num(t0.sg) > 0)) return dialog('Schlachtgewicht fehlt', '<p>Bitte zuerst das echte Schlachtgewicht eintragen und speichern – es wird für die Ausbeute-Statistik gebraucht.</p>');
@@ -1018,7 +966,6 @@ function viewTier(name, q) {
     t.name = String(t.name || '').trim();
     if (!t.name) return meldung('Bitte einen Namen für das Tier eintragen.', true);
     if (t.name === 'Warteliste') return meldung('„Warteliste“ ist als Name reserviert.', true);
-    const altAbhol = t0 ? t0.abhol : '';
     const anderes = S.tiere.find(x => sameText(x.name, t.name) && x !== t0);
     if (anderes) return meldung(`Ein Tier mit dem Namen „${t.name}“ gibt es schon.`, true);
     if (neu) S.tiere.push(t);
@@ -1035,8 +982,6 @@ function viewTier(name, q) {
     speichern();
     const tt = tier(S, t.name);
     meldung('Tier gespeichert.' + (geb.length ? ` ${geb.length} Bestellung${geb.length === 1 ? '' : 'en'} vom Abholtermin ${fmtDate(tt.abhol)} ${geb.length === 1 ? 'ist' : 'sind'} jetzt bei ${tt.name}.` : ''));
-    // neues Tier oder neuer Termin: offene Bestellungen (inkl. Warteliste) neu verteilen anbieten
-    if (!tt.archiv && tt.abhol && (neu || altAbhol !== tt.abhol)) await neuVerteilenDialog(true);
     history.replaceState(null, '', '#/tier/' + encodeURIComponent(tt.name)); letzterHash = location.hash; render();
   };
   ui.acts.loeschen = async () => {

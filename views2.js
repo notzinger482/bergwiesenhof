@@ -76,9 +76,9 @@ function viewTermine() {
       <td class="r">${os.length}</td><td class="r">${fmtNum(pak)}</td><td>${zus(x, 'zusageSchlachter')}</td><td>${zus(x, 'zusageMetzger')}</td><td>${status}</td><td class="klein">${esc(x.notiz || '')}</td></tr>`;
   };
   const ohne = S.bestellungen.filter(o => o.tier === 'Warteliste' && o.name && !istTerminWarte(o)).length;
-  inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">Abholtermine</h1>${ohne ? `<a class="btn" href="#/warteliste">Warteliste ohne Termin (${ohne})</a>` : ''}<button class="btn" data-act="mehrere">Mehrere anlegen …</button><button class="btn haupt" data-act="neu">+ Neuer Abholtermin</button></div>
+  inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">Abholtermine</h1><a class="btn" href="#/tiere">Tiere &amp; Archiv</a><a class="btn" href="#/hofladen">Hofladen-Reste</a>${ohne ? `<a class="btn" href="#/warteliste">Warteliste ohne Termin (${ohne})</a>` : ''}<button class="btn" data-act="mehrere">Mehrere anlegen …</button><button class="btn haupt" data-act="neu">+ Neuer Abholtermin</button></div>
     ${(() => { const bis = isoOf(new Date(Date.now() + 80 * 864e5)), letzter = termine(S).filter(x => x.datum >= heute).pop(); return !letzter || letzter.datum < bis ? `<div class="hinweis">Termine reichen nur bis ${letzter ? fmtDate(letzter.datum) : '–'} – bitte Termine für die nächsten ca. 3 Monate anlegen.</div>` : ''; })()}
-    <p class="klein" style="margin-top:0">Wir sagen „nächste Woche gibt es Fleisch“: Abholtermin anlegen, Bestellungen darauf legen – das passende Tier kommt später dazu. Die App sagt, wie schwer ein Rind bzw. ein Bulle mindestens sein muss. Unverbindliche Anfragen („melde mich nochmal“) bleiben auf der Warteliste.</p>
+    <p class="klein" style="margin-top:0">Bestellungen kommen auf einen Abholtermin, das Tier wird später zugeordnet.</p>
     ${liste.length ? `<div class="tabwrap"><table class="tab"><thead><tr><th>Abholung</th><th>Tier(e)</th><th class="r">Bestellungen</th><th class="r">Pakete</th><th>Zusage Schlachter</th><th>Zusage Metzger</th><th>Stand</th><th>Notiz</th></tr></thead><tbody>${liste.map(zeile).join('')}</tbody></table></div>` : '<div class="karte">Noch keine Abholtermine.</div>'}`;
   ui.acts.oeffnen = el => gehe('#/termin/' + encodeURIComponent(el.dataset.id));
   ui.acts.neu = () => terminNeuDialog();
@@ -188,7 +188,9 @@ function viewTermin(id) {
     inhalt().innerHTML = `<div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0">${terminTxt(x)} <span class="marke gelb" style="font-size:15px">${esc(nochOffenText(no))}</span></h1><a class="btn" href="#/termine">Alle Termine</a></div>
       <div class="karte"><p style="margin-top:0">Alle Tiere dieses Termins sind abgeschlossen (${at.map(t => esc(t.name)).join(' + ')}). Noch nicht abgeholt bzw. nicht bezahlt:</p>
       <div class="tabwrap"><table class="tab"><thead><tr><th class="r">Nr.</th><th>Name</th><th>Telefon</th><th>Lagerplatz</th><th class="r">Wert</th><th>Stand</th></tr></thead><tbody>${no.map(o => `<tr class="klick${abholUeberfaellig(S, o) ? ' gelb' : ''}" data-act="best" data-nr="${o.nr}"><td class="r fett">${esc(nrText(o))}</td><td class="fett">${esc(o.name)}</td><td>${o.tel ? esc(o.tel) : ''}</td><td>${esc(lagerText(o) || '–')}</td><td class="r">${has(o.endbetrag) ? fmtEur(o.endbetrag) : 'ca. ' + fmtEur(schaetzpreis(S, o))}</td><td>${(o.status || 'offen') === 'gepackt' ? `<span class="marke blau">gepackt${o.gepacktAm ? ' seit ' + fmtDate(o.gepacktAm) : ''}</span>` : '<span class="marke rot">Zahlung offen</span>'}</td></tr>`).join('')}</tbody></table></div>
-      <div class="knopfleiste" style="margin-top:10px">${at.map(t => `<button class="btn haupt" data-act="abholliste" data-t="${esc(t.name)}">Abholliste ${esc(t.name)}</button>`).join('')}<a class="btn" href="#/start">Übersicht – Abholen</a></div>
+      <div class="knopfleiste" style="margin-top:10px">${(() => { // seit 3.7.16: ein Knopf – bei gemeinsamer Abholung steht alles in einer Liste (vorher ein Knopf je Tier, der zweite war leer)
+        const t1 = at.find(t => { const pl = packliste(S, t.name); return pl && pl.rows.length; }) || at[0];
+        return t1 ? `<button class="btn haupt" data-act="abholliste" data-t="${esc(t1.name)}">Abholliste</button>` : ''; })()}<a class="btn" href="#/start">Übersicht – Abholen</a></div>
       <label class="f" style="margin-top:10px">Notiz<input class="feld" data-ch="tnotiz" value="${esc(x.notiz || '')}"></label></div>`;
     ui.acts.best = el => gehe('#/bestellung/' + el.dataset.nr);
     ui.acts.abholliste = el => { ui.tierWahl = el.dataset.t; gehe('#/schlachttag/packliste'); };
@@ -359,15 +361,6 @@ function docMetzger(ma) {
   if (t.glieder) bl.unshift({ type: 'text', bold: true, text: `Gemeinsame Abholung: ${t.name} (zusammen ca. ${fmtNum(t.sg)} kg Schlachtgewicht) – Mengen für alle Tiere zusammen, die Stücke müssen nicht nach Tieren getrennt werden.` });
   return { title: `Auftrag Metzger – ${t.name}`, sub: [abholTxt(t)], blocks: bl, footer: fussZeile() };
 }
-function docPackplan(pp, t) {
-  return { title: `Packplan & Ladeplan – ${pp.tier}`, sub: [t ? abholTxt(t) : '', `erstellt ${new Date(pp.erstellt).toLocaleString('de-DE')} · ${pp.kisten.length} Kisten · Platz im Auto: ${pp.cap}`],
-    blocks: [...pp.warn.map(w => ({ type: 'text', text: w, warn: true })),
-      { type: 'table', head: ['Kiste', 'Inhalt (ca.)', 'kg', 'Stellplatz', 'Ebene', 'gebraucht'], widths: [1, 5.5, 1, 2.2, 1.7, 2], align: ['r', '', 'r', '', '', ''],
-        rows: pp.kisten.map(k => [k.nr, k.text + (k.teile.length ? '\n' + k.teile.join('\n') : ''), fmtNum(k.w, 1), k.platz, k.ebene, k.ab]), rowClass: pp.kisten.map(k => k.platz === 'KEIN PLATZ' ? 'rot' : '') },
-      { type: 'h', text: 'Stellplätze (oben = Kiste ganz oben)' },
-      { type: 'table', head: ['Stellplatz', 'Kisten (von oben nach unten)'], widths: [2, 7], rows: pp.felder.map(f => [`${f.name} (${f.belegt}/${f.hoehe})`, f.kisten.map(k => `K${k.nr} ${k.text}`).join('\n')]) },
-      { type: 'h', text: 'Einladereihenfolge beim Metzger' }, { type: 'text', text: pp.einladen.join('\n') }], footer: fussZeile() };
-}
 function docKisten(tn, calc, tG) {
   const t = tG || tier(S, tn), mehr = calc.some(c => c.tier && c.tier !== calc[0].tier);
   const vor = c => mehr ? c.tier + ': ' : '';
@@ -437,7 +430,7 @@ function grammAus(v) {
   if (/kg$/.test(t)) return Math.round(parseFloat(t.replace(/kg$/, '').replace(/\s/g, '').replace(',', '.')) * 1000) || 0;
   return Math.round(parseFloat(t.replace(/[\s.]/g, '').replace(',', '.')) || 0);
 }
-// Pick-Zeile wiegen (seit 3.1): Gewicht (und ggf. Stück) eintragen; Abweichung über Toleranz → Vermerk nötig
+// Pick-Zeile wiegen (seit 3.1): Gewicht (und ggf. Stück) eintragen; Abweichung über Toleranz → Vermerk (seit 3.7.16 automatisch)
 async function pickDialog(o, p) {
   if (!p.wiegen) { if (p.ist) kommLoeschen(S, o, p); else kommSetzen(S, o, p, { ok: true }); speichern(); return true; }
   const stkFeld = p.einheit === 'Stk' || !!p.stkSoll, tol = kommToleranz(S);
@@ -445,14 +438,14 @@ async function pickDialog(o, p) {
   for (;;) {
     const sollTxt = pickMengeText(p);
     const { k, werte } = await dialogFelder(`${p.kiste !== null ? 'Kiste ' + p.kiste + ' – ' : ''}${p.art}`, `
-      <p>Nr. ${nrText(o)} ${esc(o.name)} · Soll <b>${esc(sollTxt)}</b> · Toleranz ±${fmtNum(tol * 100, 0)} %</p>
+      <p>Nr. ${nrText(o)} ${esc(o.name)} · Soll <b>${esc(sollTxt)}</b></p>
       ${fehler ? `<div class="fehlerbox">${esc(fehler)}</div>` : ''}
       <div class="zeile oben">
         <label class="f" style="width:200px">Gewicht in Gramm${p.einheit === 'Stk' ? ' (optional)' : ''}<input class="feld zahl" id="pg" inputmode="numeric" style="font-size:24px" value="${esc(w.pg)}" placeholder="z. B. 1450"></label>
         ${stkFeld ? `<label class="f" style="width:140px">Stückzahl<input class="feld zahl" id="pstk" inputmode="numeric" style="font-size:24px" value="${esc(w.pstk)}"></label>` : ''}
       </div>
-      <label class="f">Vermerk an die Bestellung <span class="klein">(Pflicht bei Abweichung über ±${fmtNum(tol * 100, 0)} %)</span><input class="feld" id="pverm" value="${esc(w.pverm)}" placeholder="z. B. Steaks kleiner, Kunde informieren"></label>
-      <p class="klein">Alle Teile der Zeile zusammen wiegen (z. B. alle Steaks). Aus den Gewichten rechnet die App den Bestellwert (Richtwert für die Kasse) und die Ausbeute.</p>`,
+      <label class="f">Vermerk an die Bestellung <span class="klein">(freiwillig)</span><input class="feld" id="pverm" value="${esc(w.pverm)}" placeholder="z. B. Steaks kleiner, Kunde informieren"></label>
+      <p class="klein">Alle Teile der Zeile zusammen wiegen (z. B. alle Steaks).</p>`,
       [{ k: 'x', t: 'Abbrechen' }, ...(p.ist ? [{ k: 'weg', t: 'Wert löschen', cls: 'rot' }] : []), { k: 'ok', t: 'Bestätigen ✓', cls: 'haupt' }]);
     if (k === 'weg') { kommLoeschen(S, o, p); speichern(); return true; }
     if (k !== 'ok') return false;
@@ -464,8 +457,10 @@ async function pickDialog(o, p) {
     if (stkFeld && p.einheit === 'Stk' && !(stk > 0)) { fehler = 'Bitte die Stückzahl eintragen.'; continue; }
     const ist = { kg: g > 0 ? g / 1000 : null, stk: stkFeld && stk > 0 ? stk : null, vermerk: String(w.pverm || '').trim() };
     const ab = kommAbweichung(S, p, ist);
-    if (ab > tol + 1e-9 && !ist.vermerk) { fehler = `Abweichung ${fmtNum(ab * 100, 0)} % (Toleranz ±${fmtNum(tol * 100, 0)} %) – bitte einen Vermerk an die Bestellung schreiben.`; continue; }
-    kommSetzen(S, o, p, ist); speichern(); meldung(`${p.art}: ${istText(o.komm[p.key], p)} gespeichert.`);
+    // seit 3.7.16 (Keep it simple): kein Pflicht-Vermerk mehr – große Abweichung schreibt die App selbst an die Bestellung
+    const gross = ab > tol + 1e-9;
+    if (gross && !ist.vermerk) { const mehr = p.einheit === 'Stk' ? num(ist.stk) > num(p.menge) : num(ist.kg) > num(p.menge); ist.vermerk = `${mehr ? '+' : '−'}${fmtNum(ab * 100, 0)} % zum Soll`; }
+    kommSetzen(S, o, p, ist); speichern(); meldung(`${p.art}: ${istText(o.komm[p.key], p)} gespeichert.${gross ? ` Abweichung ${fmtNum(ab * 100, 0)} % – steht als Vermerk an der Bestellung.` : ''}`, gross);
     return true;
   }
 }
@@ -497,7 +492,7 @@ function hofVorziehKarte(tn) {
   const k = hofVorziehKandidaten(S, tn); if (!k.length) return '';
   const p = k.filter(c => c.passt).length;
   return `<div class="karte"><h3 style="margin-top:0">Vor dem Hofladen: „früher möglich“ aus dem Rest erfüllen <span class="klein">${p ? p + (p === 1 ? ' passt' : ' passen') + ' ganz' : 'keine passt ganz'}</span></h3>
-    <p class="klein" style="margin:0 0 6px">Bestellungen mit Häkchen „früher möglich“ und Abholtermin in den nächsten 14 Tagen. „passt“ = reicht ganz aus dem, was in den Kisten übrig ist, ohne einer Bestellung dieses Tiers etwas wegzunehmen. Nur nach Rücksprache mit dem Kunden.</p>
+    <p class="klein" style="margin:0 0 6px">„früher möglich“ und in den nächsten 14 Tagen. Nur nach Rücksprache mit dem Kunden.</p>
     <div class="tabwrap"><table class="tab"><thead><tr><th class="r">Nr.</th><th>Name</th><th>Telefon</th><th>jetzt</th><th>Bestellung</th><th>hier</th><th></th></tr></thead><tbody>
     ${k.map(c => `<tr class="${c.passt ? '' : 'grau'}"><td class="r fett">${esc(nrText(c.o))}</td><td class="fett">${esc(c.o.name)}</td><td>${c.o.tel ? `<a href="tel:${esc(c.o.tel)}">${esc(c.o.tel)}</a>` : ''}</td><td>${fmtDate(c.termin.datum)}</td>
       <td class="klein" style="max-width:320px">${esc(kurzText(c.o))}${c.organe.length ? `<div class="warn">Innereien (${esc(c.organe.join(', '))}) bitte selbst prüfen</div>` : ''}</td>
@@ -545,9 +540,10 @@ function docPick(ko) {
   return { title: `Kommissionierung Nr. ${nrText(o)} – ${o.name}`, sub: [`Tier: ${o.tier}`, `Genusspakete: ${fmtNum(o.pakete)}${num(o.pakVak) ? ` (davon ${fmtNum(o.pakVak)} vakuumieren)` : ''}${ko.nichtVak.length ? ' · nicht vakuumieren: ' + ko.nichtVak.join(', ') : ''}`],
     blocks: [{ type: 'kv', rows: [['Lagerplatz', lagerText(o) || lagerOrtText(lagerVorschlag(S, o).ort), lagerText(o) ? '' : '(' + lagerVorschlag(S, o).grund + ')'], ['Sonderfälle (Metzger)', ko.sonder.join('; ') || '–']] },
       ...(o.packNotiz ? [{ type: 'text', bold: true, text: 'Notiz: ' + o.packNotiz }] : []),
+      ...(ko.picks.some(p => p.spaeter) ? [{ type: 'text', warn: true, bold: true, kasten: true, text: '!! SPÄTER EXTRA (beim Abholen dazu) – nicht in dieser Kiste: ' + ko.picks.filter(p => p.spaeter).map(p => `${p.art} ${pickMengeText(p)}`).join(' · ') }] : []),
       { type: 'table', head: ['✓', 'Kiste', 'Soll', 'Ist', 'Inhalt', 'verpacken', 'Stellplatz'], widths: [0.5, 0.9, 1.1, 1.3, 2.2, 3.8, 2.2], align: ['', 'r', 'r', 'r', '', '', ''],
-        rows: ko.picks.map(p => [p.ist ? '✓' : '☐', p.hackTisch ? 'Hack-Tisch' : p.innTisch ? 'Innereien' : p.kiste === null ? '–' : p.kiste, pickMengeText(p), p.ist ? istText(p.ist, p) : '', p.art, (p.nichtVak ? `NICHT VAKUUMIEREN${p.nichtVak === 'einzeln' ? ' (einzeln)' : ''}\n` : '') + p.verpacken + (p.ist && p.ist.vermerk ? '\nVermerk: ' + p.ist.vermerk : ''), p.platz]),
-        rowClass: ko.picks.map(p => p.ist && p.ist.vermerk ? 'rot' : p.ist ? 'erledigt' : ''), leer: 'keine Kisten eingetragen' },
+        rows: ko.picks.map(p => [p.ist ? '✓' : p.spaeter ? '✗' : '☐', p.hackTisch ? 'Hack-Tisch' : p.innTisch ? 'Innereien' : p.kiste === null ? '–' : p.kiste, pickMengeText(p), p.ist ? istText(p.ist, p) : p.spaeter ? 'SPÄTER EXTRA' : '', p.spaeter ? '>> ' + p.art + ' <<' : p.art, (p.nichtVak ? `NICHT VAKUUMIEREN${p.nichtVak === 'einzeln' ? ' (einzeln)' : ''}\n` : '') + p.verpacken + (p.ist && p.ist.vermerk ? '\nVermerk: ' + p.ist.vermerk : ''), p.platz]),
+        rowClass: ko.picks.map(p => p.spaeter ? 'spaeter fett' : p.ist && p.ist.vermerk ? 'rot' : p.ist ? 'erledigt' : ''), leer: 'keine Kisten eingetragen' },
       ...ko.rows.filter(r => r.fehlt > 0).map(r => ({ type: 'text', warn: true, text: `Fehlt: ${fmtNum(r.fehlt, 2)} ${r.einheit} ${r.art}` }))], footer: fussZeile() };
 }
 
@@ -674,116 +670,8 @@ function autoDraufsicht(felderIn, kompakt) {
     <div class="auto-tuer" style="grid-row:5;grid-column:1 / -1">— Tür hinten —</div></div><div class="klein" style="writing-mode:vertical-rl;align-self:center">rechte Tür ▸</div></div></div>`;
 }
 
-function tabKisten(tn, ziel) {
-  // seit 3.7: ohne Kisten oder mit Kisten von Hand → neue Erfassung; alter Kistenplan bleibt lesbar und lässt sich umstellen
-  const rows0 = kistenKontext(S, tn).rows;
-  if (!rows0.length || handModus(rows0)) return tabKistenHand(tn, ziel);
-  const pp = S.packplaene[tn];
-  const t = tier(S, tn);
-  // Gemeinsame Abholung: Tiere mit gleichem Abholtermin teilen sich Ladeplan und Kistennummern
-  const gruppe = abholGruppe(S, tn), isG = gruppe.length > 1;
-  const ctx = kistenKontext(S, tn), topf = ctx.topf; // Topf: gemeinsame Kisten für alle Tiere des Abholtags
-  const calc = topf ? kistenCalc(S, tn).map(c => Object.assign(c, { tier: ctx.key }))
-    : (isG ? gruppe : [tn]).flatMap(n => kistenCalc(S, n).map(c => Object.assign(c, { tier: n }))).sort((a, b) => a.k.nr - b.k.nr);
-  const zeigTier = isG && !topf;
-  const gewogen = calc.filter(c => istGewogen(c.k)).length;
-  const andere = kistenTiere(S).filter(x => !gruppe.includes(x));
-  const ohnePlan = isG && !topf ? gruppe.filter(n => !calc.some(c => c.tier === n)) : [];
-  const veraltet = calc.length ? kistenplanVeraltet(S, tn) : null;
-  const gesperrt = calc.length > 0 && kommissionierBegonnen(S, isG ? gruppe : [tn]);
-  const planNamen = (pp && pp.tiere) || (isG ? gruppe : [tn]);
-  const veraltetHinweis = veraltet ? `<div class="fehlerbox zeile" style="gap:10px;flex-wrap:wrap"><div class="platz"><b>Kistenplan passt nicht mehr:</b> ${esc(veraltet)}. Bitte neu berechnen – oder zurücksetzen, wenn das Tier noch nicht beim Metzger war.</div><button class="btn braun" data-act="planen">Plan neu berechnen</button><button class="btn rot" data-act="kreset">Kisten zurücksetzen</button></div>` : '';
-  const umstellHinweis = `<div class="hinweis zeile" style="gap:10px;flex-wrap:wrap"><div class="platz"><b>Alter, berechneter Kistenplan.</b> Seit 3.7 werden Kisten von Hand eingetragen (Kiste, Artikel, Menge, Platz im Auto). Umstellen übernimmt Nummern, Artikel und Plätze, die Mengen werden aus den kg geschätzt – bitte danach prüfen. Schon Kommissioniertes bleibt erhalten.</div><button class="btn haupt" data-act="handUm">Auf Kisten von Hand umstellen</button></div>`;
-  const gruppeHinweis = umstellHinweis + veraltetHinweis + (gesperrt ? `<div class="hinweis"><b>Kommissionieren läuft – Kistenplan gesperrt.</b> „Plan neu berechnen“ und „Kisten zurücksetzen“ gehen nicht mehr, weil die Kisten schon im Haus sind und gewogen wird. Einzelne Zeilen (gewogene kg, Stellplatz) lassen sich weiter ändern.</div>` : '') + (isG ? `<div class="hinweis"><b>Gemeinsame Abholung ${fmtDate(t.abhol)}:</b> ${gruppe.map(esc).join(' + ')} laufen als ein Topf – gemeinsame Kisten, Mengencheck über alle Tiere, kommissioniert wird über alle Bestellungen.${calc.length && ohnePlan.length ? ` <span class="warn">Für ${ohnePlan.map(esc).join(', ')} gibt es noch keine Kisten – bitte „Plan neu berechnen“.</span>` : ''}</div>` : '');
-  if (!calc.length) {
-    ziel.innerHTML = gruppeHinweis + `<div class="karte" style="max-width:820px"><h3 style="margin-top:0">Noch kein Plan für ${esc(isG ? gruppe.join(' + ') : tn)}</h3>
-      <p>„Plan erstellen“ rechnet aus, welche Stücke in welche Metzgerkiste kommen (max. ${fmtNum(S.settings.kisteMax)} kg; gemischt nur Rostbraten + Steak bzw. Filet + Braten + Tafelspitz), wo jede Kiste im Auto steht und in welcher Reihenfolge beim Metzger eingeladen wird. Hackfleisch steht immer auf „${esc(S.settings.hackPlatz || 'vorne rechts')}“.</p>
-      <p class="klein">Die Kisten werden gleich mit geschätzten kg angelegt. Beim Metzger trägst du dann die gewogenen kg ein.</p>
-      ${andere.length >= 2 ? `<p class="warn">Es sind schon Kisten für ${andere.map(esc).join(' und ')} eingetragen (max. zwei Tiere gleichzeitig) – fertige Tiere bitte vorher abschließen.</p>` : ''}
-      <div class="knopfleiste"><button class="btn braun" data-act="planen" style="min-height:56px;font-size:18px">Plan erstellen</button></div></div>`;
-  } else {
-    ziel.innerHTML = gruppeHinweis + `<div class="knopfleiste" style="margin-bottom:10px">
-        <button class="btn braun" data-act="planen" ${gesperrt ? 'disabled title="gesperrt – Kommissionieren läuft"' : ''}>Plan neu berechnen</button>
-        <button class="btn haupt" data-act="teilenPlan">Ladeplan teilen (Metzger)</button>
-        <button class="btn" data-act="teilenKisten">Kistenliste teilen</button>
-        <button class="btn" data-act="drucken">Drucken</button>
-        <button class="btn rot" data-act="kreset" ${gesperrt ? 'disabled title="gesperrt – Kommissionieren läuft"' : ''}>Kisten zurücksetzen</button>
-        <span class="platz"></span>
-        <span class="marke ${gewogen === calc.length ? 'gruen' : gewogen ? 'gelb' : ''}" style="align-self:center;font-size:14px;padding:6px 12px">${gewogen} von ${calc.length} gewogen</span></div>
-      ${pp && pp.warn.length ? pp.warn.map(w => `<div class="hinweis" style="padding:6px 12px;margin-bottom:8px">${esc(w)}</div>`).join('') : ''}
-      <div class="kistenlayout">
-        <div>${autoDraufsicht(felderAusKisten(isG ? gruppe : tn), true)}
-          ${pp ? `<details class="karte"><summary class="fett">Einladereihenfolge beim Metzger</summary><ol class="klein" style="padding-left:20px;margin:8px 0 0">${pp.einladen.map(e => `<li>${esc(e.replace(/^\d+\.\s*/, ''))}</li>`).join('')}</ol></details>` : ''}</div>
-        <div class="karte" style="padding:0">
-          <div class="tabwrap" style="border:none"><table class="tab ktab"><thead><tr><th class="r">Kiste</th><th>Inhalt</th><th class="r">Plan</th><th class="r">gewogen kg</th><th>Stellplatz</th><th class="r">Rest</th><th></th></tr></thead><tbody>
-          ${calc.map(c => { const gw = istGewogen(c.k); return `<tr data-id="${c.k.id}" class="${gw ? 'gw' : ''}">
-            <td style="width:58px"><input class="feld zahl" inputmode="numeric" data-ch="kf" data-f="nr" value="${c.k.nr}">${zeigTier ? `<div class="klein fett" style="text-align:center">${esc(c.tier)}</div>` : ''}</td>
-            <td><select class="feld" style="max-width:205px" data-ch="kf" data-f="art">${kistenArtOpt(c.k.art)}</select>${c.teile ? `<div class="klein teile">${esc(c.teile)}</div>` : ''}</td>
-            <td class="r klein">${has(c.k.plan) ? (c.k.art === OCHS ? fmtNum(c.k.plan, 0) + ' Stk' : fmtNum(c.k.plan, 1)) : ''}</td>
-            <td style="width:96px">${c.k.art === OCHS ? `<input class="feld zahl" inputmode="decimal" data-ch="kf" data-f="gew" value="${has(c.k.gew) ? fmtIn(c.k.gew, 2) : ''}" placeholder="kg" title="Ochsenschwanz gewogen (kg)"><div class="klein">Stück: <input class="feld zahl klein" style="width:52px;padding:2px 6px;min-height:40px;margin-top:4px" inputmode="numeric" data-ch="kf" data-f="kg" value="${fmtIn(c.k.kg, 0)}" title="Anzahl Ochsenschwänze"></div>` : `<input class="feld zahl" inputmode="decimal" data-ch="kf" data-f="kg" value="${gw ? fmtIn(c.k.kg, 2) : ''}" placeholder="${has(c.k.plan) ? fmtNum(c.k.plan, 1) : ''}">`}</td>
-            <td style="width:172px"><select class="feld klein" style="min-width:168px;padding-left:6px;padding-right:2px" data-ch="kf" data-f="platz">${stellplatzOptionen(c.k.platz)}</select></td>
-            <td class="r fett">${c.k.art === SONDERKISTE ? '–' : c.k.art === OCHS ? fmtNum(c.rest, 0) + ' Stk' : fmtNum(c.rest, 1)}</td>
-            <td style="width:44px"><button class="btn klein rot" data-act="kweg" data-id="${c.k.id}">✕</button></td></tr>`; }).join('')}
-          </tbody></table></div>
-          <div class="knopfleiste" style="padding:10px 12px"><button class="btn klein" data-act="kneu">+ Kistenzeile${zeigTier ? ' (' + esc(tn) + ')' : ''}</button><span class="platz"></span><button class="btn braun klein" data-act="abschluss">${topf ? esc(ctx.key) : isG ? esc(tn) : 'Tier'} abgeschlossen → Reste an Hofladen</button></div>
-        </div>
-      </div>
-      <p class="klein">Grün = gewogen. Leeres Feld bei „gewogen“ = es wird mit dem Planwert gerechnet. „Rest“ = was nach allen Bestellungen in der Kiste übrig bleibt (geht an den Hofladen; Sonderfälle-Kisten gehören ganz den Kunden: –).</p>`;
-  }
-  ui.acts.planen = async () => {
-    if (gesperrt) return meldung('Kistenplan gesperrt – Kommissionieren läuft.', true);
-    const neu = packplan(S, tn);
-    if (neu.fehler) return meldung(neu.fehler, true);
-    if (gewogen && !(await frage('Plan neu berechnen', `<b>${gewogen} Kistenzeilen sind schon gewogen.</b> Beim Neuberechnen werden alle Kisten von ${esc(neu.tier)} durch den neuen Plan ersetzt und die gewogenen kg gehen verloren.`, 'Trotzdem neu berechnen', 'Abbrechen', 'rot'))) return;
-    (neu.tiere || [tn]).forEach(n => { S.packplaene[n] = neu; }); packplanUebernehmen(S, neu); speichern(); render();
-    meldung(`Plan erstellt: ${neu.kisten.length} Kisten${neu.gruppe ? ' für ' + neu.tier : ''}.`);
-    if (neu.warn.length) dialog('Hinweis zum Plan', neu.warn.map(w => `<p class="warn">${esc(w)}</p>`).join(''));
-  };
-  ui.acts.kreset = async () => {
-    if (gesperrt) return meldung('Kistenplan gesperrt – Kommissionieren läuft.', true);
-    const namen = [...new Set(calc.map(c => c.tier || c.k.tier).concat(planNamen))].filter(n => S.kisten.some(k => k.tier === n));
-    const gw = kistenGewogenAnzahl(S, namen);
-    if (!(await frage('Kisten zurücksetzen', `Alle ${calc.length} Kistenzeilen von <b>${namen.map(esc).join(' + ')}</b> löschen? Danach gibt es keinen Ladeplan mehr; die Bestellungen bleiben unverändert und lassen sich wieder neu verteilen.${gw ? `<br><b class="warn">${gw} Kisten sind schon gewogen – diese Gewichte gehen verloren.</b>` : ''}`, 'Zurücksetzen', 'Abbrechen', 'rot'))) return;
-    kistenZuruecksetzen(S, namen); speichern(); meldung(`Kisten von ${namen.join(' + ')} zurückgesetzt.`); render();
-  };
-  const find = id => S.kisten.find(k => k.id === +id);
-  ui.acts.kf = async el => {
-    if ($('#dialog.auf')) return; // eine Nachfrage läuft schon (z. B. Feld verliert beim Antippen des Knopfs den Fokus)
-    const k = find(el.closest('tr').dataset.id); const f = el.dataset.f;
-    // Plausibilität (seit 3.4.1): gewogene kg fließen in die Ausbeute-Statistik – Tippfehler wie 195 statt 19,5 abfangen
-    if ((f === 'kg' && k.art !== OCHS) || f === 'gew') {
-      const v = num(el.value), plan = num(k.plan);
-      if (el.value.trim() !== '') {
-        if (!(v > 0)) { meldung('Gewicht: bitte eine Zahl über 0 kg eintragen (Komma oder Punkt).', true); render(); return; }
-        const grenze = f === 'gew' ? 15 : 35;
-        const auffaellig = v > grenze ? `${fmtNum(v, 2)} kg ist sehr viel für eine Kiste.` : f === 'kg' && plan > 1 && v < plan * 0.5 ? `${fmtNum(v, 2)} kg ist weniger als die Hälfte vom Plan (${fmtNum(plan, 1)} kg).` : '';
-        if (auffaellig && !(await frage('Gewicht prüfen', `Kiste <b>${esc(k.nr)}</b> – ${esc(k.art)}: ${auffaellig}<br>Stimmt das? <span class="klein">(Komma beachten, z. B. 19,5)</span>`, 'Ja, stimmt', 'Korrigieren'))) { render(); return; }
-      }
-    }
-    if (f === 'nr') { const n = Math.round(num(el.value)); if (n < 1 || n > 99) { meldung('Kistennummer 1 bis 99', true); render(); return; } k.nr = n; }
-    else if (f === 'gew') { k.gew = el.value.trim() === '' ? null : num(el.value); }
-    else if (f === 'kg' && k.art === OCHS) { k.kg = el.value.trim() === '' ? (has(k.plan) ? k.plan : 0) : Math.max(0, Math.round(num(el.value))); }
-    else if (f === 'kg') { if (el.value.trim() === '') { k.kg = has(k.plan) ? k.plan : null; k.gewogen = false; } else { k.kg = num(el.value); k.gewogen = true; } }
-    else k[f] = el.value;
-    speichern(); render();
-  };
-  ui.acts.kweg = async el => { const k0 = S.kisten.find(k => k.id === +el.dataset.id); if (k0 && !(await frage('Kistenzeile löschen', `Kiste <b>${esc(k0.nr)}</b> – ${esc(k0.art)}${k0.gewogen && has(k0.kg) ? ' (gewogen ' + fmtNum(k0.kg, 2) + ' kg)' : ''} aus dem Kistenplan löschen?`, 'Löschen', 'Abbrechen', 'rot'))) return; S.kisten = S.kisten.filter(k => k.id !== +el.dataset.id); speichern(); render(); };
-  ui.acts.kneu = () => {
-    const id = S.kisten.reduce((m, k) => Math.max(m, k.id || 0), 0) + 1;
-    const nr = Math.min(99, calc.reduce((m, c) => Math.max(m, c.k.nr), 0) + 1);
-    S.kisten.push({ id, tier: topf ? ctx.key : tn, nr, art: 'Braten', kg: null, plan: null, platz: '', gewogen: false }); speichern(); render();
-  };
-  const teilen = async d => { const r = await docTeilen(d, d.title); if (r === 'gespeichert') meldung('Bild gespeichert.'); };
-  ui.acts.teilenPlan = () => pp ? teilen(docPackplan(pp, t)) : meldung('Bitte zuerst „Plan neu berechnen“.', true);
-  const kistenDoc = () => topf ? docKisten(ctx.key, calc, ctx.t) : isG ? docKisten(gruppe.join(' + '), calc, t) : docKisten(tn, kistenCalc(S, tn));
-  ui.acts.teilenKisten = () => teilen(kistenDoc());
-  ui.acts.drucken = () => docDrucken(pp ? [docPackplan(pp, t), kistenDoc()] : kistenDoc());
-  ui.acts.handUm = async () => {
-    if (!(await frage('Auf Kisten von Hand umstellen', 'Der berechnete Plan wird zu Kisten von Hand: Nummern, Artikel und Plätze bleiben, Mengen werden aus den kg geschätzt (Braten ohne Teilstück und Menge – bitte nachtragen). Danach gibt es kein „Plan neu berechnen“ mehr.', 'Umstellen'))) return;
-    handUmstellen(S, tn); speichern(); ui.kistenSicht = 'fuellen'; meldung('Umgestellt – bitte Mengen und Teilstücke prüfen.'); render();
-  };
-  ui.acts.abschluss = () => kistenAbschluss(tn, calc, topf);
-}
+// seit 3.7.16 (Keep it simple): nur noch Kisten von Hand – der alte, berechnete Kistenplan ist entfernt (alte Daten werden beim Laden umgestellt)
+function tabKisten(tn, ziel) { return tabKistenHand(tn, ziel); }
 // Tier abschließen (aus „Kisten & Ladeplan“ bzw. seit 3.7 auch aus „Kisten von Hand“)
 async function kistenAbschluss(tn, calc, topf) {
   // Topf: alle Tiere des Abholtags werden zusammen abgeschlossen (gemeinsame Kisten)
@@ -852,11 +740,11 @@ function tabKistenHand(tn, ziel) {
         ${rows.length ? `<button class="btn braun klein" data-act="abschluss">${tp && tp.glieder ? esc(tp.name) : 'Tier'} abgeschlossen → Reste an Hofladen</button>` : ''}</div></div>
       <div class="spalten2" style="margin-top:14px"><div class="karte"><h3 style="margin-top:0">Eingetragen / gebraucht</h3>
         ${su.length ? `<table class="tab"><thead><tr><th>Artikel</th><th class="r">in Kisten</th><th class="r">bestellt</th><th>Kisten</th></tr></thead><tbody>${su.map(x => `<tr class="${x.zuWenig ? 'rot' : ''}"><td>${esc(x.art)}</td><td class="r">${x.kisten.length ? esc(x.eingetragenText) + (x.ohneMenge ? ' + ?' : '') : '<span class="warn">–</span>'}</td><td class="r">${esc(x.bedarfText)}</td><td class="klein">${x.kisten.join(', ')}</td></tr>`).join('')}</tbody></table>` : '<p class="klein">Keine Bestellungen.</p>'}
-        <p class="klein">„bestellt“ = Einzelbestellungen + Genusspakete, ohne Sonderfälle. Stück grob aus dem Einzelgewicht. Rot = weniger eingetragen als bestellt.</p></div>
+        <p class="klein">Rot = weniger eingetragen als bestellt.</p></div>
         <div>${sl.length ? `<div class="karte"><h3 style="margin-top:0">Sonderfälle ${sOffen.length ? `<span class="marke gelb">${sOffen.length} ohne Kiste</span>` : '<span class="marke gruen">alle in Kisten</span>'}</h3>
           <div class="klein">${sl.map(x => `${x.kiste !== null ? '<b>K' + x.kiste + '</b>' : '<span class="warn">–</span>'} ${esc(x.text)}`).join('<br>')}</div>
           <p class="klein">Zeile mit Artikel „Sonderfälle (beschriftet)“ anlegen und dort „Sonderfälle wählen“.</p></div>` : ''}
-        <div class="karte klein">So geht's: Kiste füllen, dann je Artikel eine Zeile – z. B. Kiste 1 · Filet · 2 Stk, „+“, Kiste 1 · Braten · Kugel · 2 Stk. Braten nach Teilstück, Steak/Rouladen/Rostbraten/Beinscheiben in Stück, Gulasch/Siedfleisch in ca. kg, Knochen in Beuteln. Menge leer = unbekannt. Gewicht ist freiwillig – gewogene Hack- und Knochenkisten zählen wieder für die Ausbeute-Statistik. Beim Kommissionieren zeigt die App, wer aus welcher Kiste nimmt; ist eine Kiste früher leer, dort „Kiste leer“ antippen.</div></div></div>`;
+        <div class="karte klein">So geht's: je Artikel eine Zeile, z. B. Kiste 1 · Filet · 2 Stk. Menge leer = unbekannt, Gewicht freiwillig.</div></div></div>`;
   } else {
     // seit 3.7.1: Kisten aufs Feld ziehen (Maus oder Finger) – im Feld wird von unten nach oben gestapelt
     const inhaltVon = n => rows.filter(k => k.nr === n).map(k => handZeileText(S, k)).join(' + ');
@@ -870,6 +758,11 @@ function tabKistenHand(tn, ziel) {
       <div class="fn">${esc(x.f.name)} <span class="klein">${x.st.length}/${x.h}${sameText(x.f.name, hp) ? ' · Hack' : ''}</span></div>
       <div class="stapel">${x.st.map((n, i) => chip(n, i + 1)).join('')}${Array.from({ length: Math.max(0, x.h - x.st.length) }, () => '<div class="kfrei"></div>').join('')}</div></div>`;
     const gridOk = felder.every(x => x.p.reihe);
+    // seit 3.7.15: Haken „Auto gepackt“ – erst dann sortiert das Kommissionieren nach dem Auto
+    const ag = autoGepackt(S, tn), ohneP = kistenOhnePlatz(S, tn);
+    h += `<div class="karte zeile" style="margin-bottom:12px;align-items:center;gap:14px">
+      <button class="btn ${ag ? 'haupt' : ''}" data-act="autoOk" style="min-height:56px;font-size:20px" ${nummern.length ? '' : 'disabled'}>${ag ? 'Auto gepackt ✓' : 'Auto gepackt – abhaken'}</button>
+      <span class="klein platz">${!ag && ohneP.length && nummern.length ? `<span class="warn">Noch ohne Platz: K${ohneP.join(', K')}</span>` : ''}</span></div>`;
     h += `<div id="autoDnd" class="dndlayout">
       <div class="karte dz kablagekarte" data-act="kaus" data-dz="aus"><h3 style="margin-top:0">Noch nicht im Auto <span class="klein">(${draussen.length} von ${nummern.length})</span></h3>
         <div class="kablage">${draussen.map(n => chip(n)).join('') || `<span class="klein">${nummern.length ? 'Alle Kisten stehen im Auto. Zum Herausnehmen eine Kiste hierher ziehen.' : 'Erst unter „1 · Kisten füllen“ Kisten eintragen.'}</span>`}</div></div>
@@ -878,12 +771,17 @@ function tabKistenHand(tn, ziel) {
           <div class="auto-tuer" style="grid-row:1;grid-column:1 / -1">— Fahrerhaus / vorne —</div>${felder.map(feldHtml).join('')}
           <div class="auto-tuer" style="grid-row:5;grid-column:1 / -1">— Tür hinten —</div></div><div class="klein" style="writing-mode:vertical-rl;align-self:center">rechte Tür ▸</div></div>`
           : `<div class="auto-grid dnd">${felder.map(x => feldHtml(Object.assign({}, x, { p: { reihe: 0, sp: 1 } }))).join('').replace(/style="grid-row:1;grid-column:[^"]*"/g, '')}</div>`}
-        <p class="klein" style="margin:8px 0 0">Kiste mit dem Finger aufs Feld ziehen – sie kommt oben auf den Stapel, die erste Kiste steht unten. Auf eine Kiste ziehen = an ihre Stelle, die anderen rutschen hoch. Zurück in „Noch nicht im Auto“ ziehen = aus dem Auto. Geht auch mit Antippen: erst die Kiste, dann das Feld.</p></div></div>`;
+        <p class="klein" style="margin:8px 0 0">Kiste aufs Feld ziehen (oder erst Kiste, dann Feld antippen). Sie kommt oben auf den Stapel.</p></div></div>`;
   }
   ziel.innerHTML = h;
   const find = id => S.kisten.find(k => k.id === +id);
   const tierFuer = () => String(schluessel).split(TOPF_SEP)[0];
   ui.acts.sicht = el => { ui.kistenSicht = el.dataset.s; render(); };
+  ui.acts.autoOk = () => {
+    if (autoGepackt(S, tn)) { autoGepacktSetzen(S, tn, false); speichern(); meldung('Haken „Auto gepackt“ zurückgenommen – Kommissionieren wieder nach Bestell-Nr.'); render(); return; }
+    const ohne = kistenOhnePlatz(S, tn);
+    if (ohne.length) return dialog('Noch nicht alles im Auto', `<p>Diese Kisten haben noch keinen Platz im Auto: <b>K${ohne.join(', K')}</b>. Bitte erst aufs Feld ziehen.</p>`);
+    autoGepacktSetzen(S, tn, true); ui.kommiNr = null; speichern(); meldung('Auto gepackt ✓ – Kommissionieren sortiert jetzt nach dem Auto.'); render(); };
   ui.acts.hneu = () => {
     const letzte = rows[rows.length - 1];
     const k = handNeueZeile(S, schluessel, letzte ? letzte.nr : 1, letzte && letzte.art !== SONDERKISTE ? letzte.art : BRATEN);
@@ -1006,7 +904,7 @@ function tabPackliste(tn, ziel) {
   const pl = sortiert(packliste(S, tn));
   ziel.innerHTML = `<div class="knopfleiste" style="margin-bottom:10px"><button class="btn haupt" data-act="teilen">Als Bild teilen</button><button class="btn" data-act="drucken">Drucken</button></div>
     <div class="zeile oben" style="margin-bottom:8px;align-items:center"><input class="feld" id="packSuche" type="search" placeholder="Suchen: Name, Nr. oder Lagerplatz" value="${esc(ui.packSuche || '')}" style="max-width:380px;font-size:19px"><span class="klein" id="packTreffer"></span><span class="platz"></span>${SP.k !== 'rang' ? '<button class="btn klein" data-act="sortStd">Sortierung zurücksetzen</button>' : '<span class="klein">Spaltenkopf antippen zum Sortieren</span>'}</div>
-    <div class="klein" style="margin-bottom:8px">„Wert gewogen“ rechnet die App aus den Gewichten beim Kommissionieren (Richtwert für die Kasse). Status antippen → neuen Status auswählen (gepackt mit Lagerplatz, abgeholt, oder zurück auf offen = Kommission auflösen).</div>
+    <div class="klein" style="margin-bottom:8px">Status antippen, um ihn zu ändern.</div>
     <div class="tabwrap"><table class="tab" id="packTab"><thead><tr>${thSort(SP, 'nr', 'Nr.', 'r')}${thSort(SP, 'name', 'Name')}<th>Telefon</th><th>Bestellung</th><th>Sonderfälle</th>${thSort(SP, 'lager', 'Lagerplatz')}${thSort(SP, 'schaetz', 'Schätzpreis', 'r')}${thSort(SP, 'endbetrag', 'Wert gewogen', 'r')}${thSort(SP, 'status', 'Status')}</tr></thead><tbody>
     ${pl.rows.map(r => `<tr data-nr="${r.nr}" data-such="${esc([r.nrT || r.nr, r.nr, r.name, r.lager || ''].join(' ').toLowerCase())}"><td class="r"><a href="#/bestellung/${r.nr}">${r.nrT || r.nr}</a></td><td class="fett">${esc(r.name)}</td><td>${r.tel ? `<a href="tel:${esc(r.tel)}">${esc(r.tel)}</a>` : ''}</td><td class="klein">${esc(r.text)}${r.notiz ? `<div class="packnotiz-k">Notiz: ${esc(r.notiz)}</div>` : ''}</td><td class="klein">${esc(r.sonder)}</td><td>${r.lager ? `<b>${esc(r.lager)}</b>` : `<span class="klein">Vorschlag: ${esc(r.lagerVorschlag)}</span>`}</td><td class="r">${fmtEur(r.schaetz)}</td>
       <td class="r fett" style="width:120px">${r.endbetrag !== null ? fmtEur(r.endbetrag) : '<span class="klein">–</span>'}</td><td><button class="btn klein" data-act="status">${statusMarke(r.status)}</button>${r.status === 'abgeholt' ? `<button class="btn klein" data-act="zahl">${r.zahlOffen ? '<span class="marke rot">Zahlung offen</span>' : '<span class="marke gruen">bezahlt</span>'}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="klein">Keine Bestellungen für dieses Tier.</td></tr>'}
@@ -1066,9 +964,19 @@ function viewKommissionierung(q) {
   const nrSort = o => (o.teilVon || o.nr) + (o.teilVon ? (o.teilNr || 2) / 1000 : 0);
   const istOffen = o => (o.status || 'offen') === 'offen';
   const alleNr = [...ords].sort((a, b) => nrSort(a) - nrSort(b));
-  if (nr !== 'hof' && !ords.some(o => o.nr === nr)) nr = (alleNr.find(istOffen) || alleNr[0] || {}).nr;
+  // seit 3.7.15 (Wunsch Nutzer 08.12.): ist das Auto abgehakt, kommen die offenen Bestellungen in der Reihenfolge, in der sie am
+  // besten aus dem Auto zu erreichen sind (erst nur Hack/Innereien, dann nach Kisten). „nach Nr.“ schaltet zurück.
+  const handK = tn && kistenRows(S, tn).length > 0 && handModus(kistenKontext(S, tn).rows);
+  const rf = handK ? kommReihenfolge(S, tn) : { aktiv: false, liste: [] };
+  const autoFolge = rf.aktiv;
+  const rfVon = new Map(rf.liste.map(x => [x.o.nr, x]));
+  // außer der Reihe gewählt: Umstellen für diese Bestellung vom echten Stand aus rechnen (die Liste bleibt, wie sie ist)
+  { const x = rfVon.get(nr), erst = rf.liste.find(y => !y.nurTisch);
+    if (autoFolge && x && !x.nurTisch && erst && erst !== x) { const y = kommReihenfolge(S, tn, nr).liste.find(z => z.o.nr === nr); if (y) rfVon.set(nr, Object.assign({}, x, { umstellen: y.umstellen, umstellenZiel: y.umstellenZiel })); } }
+  const reihe = autoFolge ? alleNr.filter(o => !istOffen(o)).concat(rf.liste.map(x => x.o)) : alleNr;
+  if (nr !== 'hof' && !ords.some(o => o.nr === nr)) nr = (reihe.find(istOffen) || reihe[0] || {}).nr;
   ui.kommiNr = nr;
-  const liste = ui.kommiGepackt ? alleNr : alleNr.filter(o => istOffen(o) || o.nr === nr);
+  const liste = ui.kommiGepackt ? reihe : reihe.filter(o => istOffen(o) || o.nr === nr);
   const nGepackt = alleNr.filter(o => !istOffen(o)).length;
   let h = `<div class="zeile" style="margin-bottom:12px"><h1 class="platz" style="margin:0">Kommissionieren</h1>
     <label class="f" style="min-width:300px">Tier<select class="feld" data-ch="tierwahl">${tiereSortiert().map(t => { const tp = topfTier(S, t.name); return opt(t.name, `${t.name} – ${abholTxt(t)}${tp && tp.glieder ? ' (ein Topf: ' + tp.name + ')' : ''}`, t.name === tn); }).join('')}</select></label></div>`;
@@ -1079,33 +987,39 @@ function viewKommissionierung(q) {
       <button class="btn" data-act="vor" data-d="-1" ${idx <= 0 ? 'disabled' : ''}>◀ vorige</button>
       <select class="feld platz" data-ch="nrwahl">${liste.map(o => opt(o.nr, `Nr. ${nrText(o)} – ${o.name} (${o.status || 'offen'})`, o.nr === nr)).join('')}${ohneKisten ? '' : opt('hof', '▣ Hofladen – Reste verpacken (zum Schluss)', nr === 'hof')}</select>
       <button class="btn" data-act="vor" data-d="1" ${idx >= liste.length - (ohneKisten ? 1 : 0) ? 'disabled' : ''}>nächste ▶</button>
-      ${nGepackt ? `<label class="zeile" style="gap:8px;align-items:center;white-space:nowrap"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="gepacktZeigen"${ui.kommiGepackt ? ' checked' : ''}> gepackte anzeigen (${nGepackt})</label>` : ''}</div>`;
+      ${nGepackt ? `<label class="zeile" style="gap:8px;align-items:center;white-space:nowrap"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="gepacktZeigen"${ui.kommiGepackt ? ' checked' : ''}> gepackte anzeigen (${nGepackt})</label>` : ''}</div>
+    ${autoFolge ? (() => { const x = rfVon.get(nr);
+      return x && x.umstellenZiel && x.umstellenZiel.length ? `<div class="hinweis" style="margin-bottom:12px"><div class="zeile" style="align-items:center;gap:12px"><b class="warn platz" style="font-size:17px">Erst umstellen: ${x.umstellenZiel.map(u => `K${u.nr} → ${u.feld ? esc(u.feld) : 'kurz beiseite (kein Platz frei)'}`).join(' · ')}</b>
+        ${x.umstellenZiel.some(u => u.feld) ? '<button class="btn haupt" data-act="umgestellt" style="min-height:52px">umgestellt ✓</button>' : ''}</div></div>` : ''; })()
+      : handK && !rf.aktiv && alleNr.some(istOffen) ? `<div class="hinweis klein" style="margin-bottom:12px">Auto noch nicht abgehakt – Reihenfolge nach Bestell-Nr.</div>` : ''}`;
   ui.acts.gepacktZeigen = el => { ui.kommiGepackt = el.checked; render(); };
+  // Kisten umgestellt (seit 3.7.15): neuen Platz in den Ladeplan schreiben, damit die Reihenfolge mit dem echten Platz weiterrechnet
+  ui.acts.umgestellt = () => { const x = rfVon.get(nr); if (!x) return;
+    const fehler = umstellenUebernehmen(S, tn, x.umstellenZiel, rf.draussen);
+    speichern(); if (fehler.length) meldung(fehler.join(' · '), true); else meldung('Ladeplan aktualisiert.'); render(); };
   ui.acts.tierwahl = el => { ui.tierWahl = el.value; ui.kommiNr = null; render(); };
   ui.acts.nrwahl = el => { ui.kommiNr = el.value === 'hof' ? 'hof' : +el.value; gehe('#/kommissionierung?nr=' + el.value); };
   ui.acts.vor = el => { const i = idx + num(el.dataset.d); const o = liste[i]; if (o) gehe('#/kommissionierung?nr=' + o.nr); else if (i === liste.length) gehe('#/kommissionierung?nr=hof'); };
   if (nr === 'hof') return kommiHofladen(tn, h);
   const ko = kommissionierung(S, nr);
-  const offenZeilen = ko.picks.filter(p => !p.ist).length;
+  const offenZeilen = ko.picks.filter(p => !p.ist && !p.spaeter).length;
   const verm = kommVermerke(ko.o);
   h += `
     ${ohneKisten ? '<div class="hinweis">Für dieses Tier sind noch keine Kisten eingetragen (Schlachttag → Kisten & Ladeplan → „1 · Kisten füllen“).</div>' : ''}
     <div class="spalten2"><div class="karte">
       <h2 style="margin-top:0">Nr. ${esc(nrText(ko.o))} – ${esc(ko.o.name)} ${statusMarke(ko.o.status)}${zahlMarke(ko.o)}</h2>
-      ${ko.o.packNotiz ? `<div class="packnotiz"><span class="klein">Notiz zur Bestellung</span><div>${esc(ko.o.packNotiz).replace(/\n/g, '<br>')}</div></div>` : ''}
+      ${ko.o.packNotiz ? `<div class="packnotiz"><span class="klein">Notiz</span><div>${esc(ko.o.packNotiz).replace(/\n/g, '<br>')}</div></div>` : ''}
       ${(() => { const lv = lagerVorschlag(S, ko.o); const ort = ko.o.lagerOrt || lv.ort;
         return `<div class="lagerbox ${ort === 'Kühlschrank' ? 'ks' : 'kr'}"><div class="klein">${ko.o.lagerOrt ? 'verräumt' : 'Lagerplatz nach dem Packen'}</div><div class="lagerort">${ort === 'Kühlschrank' ? '❄ Kühlschrank' : '▣ Kühlauto – Metzgerkiste'}${ko.o.lagerPlatz ? ' · ' + esc(lagerPlatzText(ko.o)) : ''}</div><div class="klein">${esc(lv.grund)}</div></div>`; })()}
-      <table class="doc-kv"><tr><td>Wert (gewogen)</td><td class="fett">${has(ko.o.endbetrag) ? fmtEur(ko.o.endbetrag) + (ko.o.endAuto ? '' : ' <span class="klein">(eingetragen)</span>') : 'ca. ' + fmtEur(schaetzpreis(S, ko.o)) + ' <span class="klein">(noch nichts gewogen)</span>'}</td></tr><tr><td>Genusspakete</td><td class="fett">${fmtNum(ko.o.pakete) || '–'}${num(ko.o.pakVak) ? ` (davon ${fmtNum(ko.o.pakVak)} vakuumieren)` : ''}</td></tr>
-      <tr><td>Sonderfälle (Metzger)</td><td class="fett">${esc(ko.sonder.join('; ') || '–')}</td></tr>
-      <tr><td>Nicht vakuumieren</td><td class="fett">${esc(ko.nichtVak.join(', ') || '–')}</td></tr>
-      ${ko.o.notiz ? `<tr><td>Notiz</td><td class="fett">${esc(ko.o.notiz)}</td></tr>` : ''}
+      <table class="doc-kv"><tr><td>Wert (gewogen)</td><td class="fett">${has(ko.o.endbetrag) ? fmtEur(ko.o.endbetrag) + (ko.o.endAuto ? '' : ' <span class="klein">(eingetragen)</span>') : 'ca. ' + fmtEur(schaetzpreis(S, ko.o)) + ' <span class="klein">(noch nichts gewogen)</span>'}</td></tr>
+      ${num(ko.o.pakete) ? `<tr><td>Genusspakete</td><td class="fett">${fmtNum(ko.o.pakete)}${num(ko.o.pakVak) ? ` (davon ${fmtNum(ko.o.pakVak)} vakuumieren)` : ''}</td></tr>` : ''}
+      ${ko.sonder.length ? `<tr><td>Sonderfälle (Metzger)</td><td class="fett">${esc(ko.sonder.join('; '))}</td></tr>` : ''}
+      ${ko.nichtVak.length ? `<tr><td>Nicht vakuumieren</td><td class="fett">${esc(ko.nichtVak.join(', '))}</td></tr>` : ''}
+      ${(() => { const f = ko.rows.filter(r => r.fehlt > 0.0001); return f.length ? `<tr><td>Fehlt</td><td class="fett warn">${esc(f.map(r => `${r.art} ${fmtNum(r.fehlt, 2)}`).join(', '))}</td></tr>` : ''; })()}
       ${verm.length ? `<tr><td>Vermerke Kommission</td><td class="fett warn">${esc(verm.join(' · '))}</td></tr>` : ''}</table>
-      <div class="knopfleiste" style="margin-top:14px"><button class="btn haupt" data-act="gepackt">Gepackt ✓ und weiter</button><button class="btn" data-act="teilen">Als Bild teilen</button><button class="btn" data-act="drucken">Drucken</button></div>
-      ${(ko.o.status || 'offen') === 'offen' ? '<div class="knopfleiste" style="margin-top:8px"><button class="btn" data-act="bteilen">Teilen – Teil auf anderen Termin …</button><button class="btn" data-act="bschieben">Ganz auf anderen Termin …</button></div>' : ''}
-      ${(ko.o.status || 'offen') !== 'abgeholt' ? '<div class="knopfleiste" style="margin-top:8px"><button class="btn braun" data-act="direkt">Schon abgeholt (direkt ausgeliefert) …</button></div>' : ko.o.direkt ? `<p class="klein" style="margin-top:8px">Direkt ausgeliefert am ${fmtDate(ko.o.abgeholtAm)}${ko.o.ohneKisten ? ' – Ware war nicht in den Kisten' : ' – Ware kam aus den Kisten'}.</p>` : ''}
-      <h3>Bedarf</h3><table class="tab"><thead><tr><th>Artikel</th><th class="r">einzeln</th><th class="r">aus Paketen</th><th class="r">Bedarf</th><th class="r">aus Kisten</th><th class="r">fehlt</th></tr></thead><tbody>
-      ${ko.rows.filter(r => r.bedarf > 0.0001).map(r => `<tr class="${r.fehlt > 0 ? 'rot' : ''}"><td>${esc(r.art)}${istOrgan(r.art) ? ' <span class="klein">(separat)</span>' : ''}</td><td class="r">${fmtNum(r.einzeln, 2)}</td><td class="r">${fmtNum(r.ausPak, 2)}</td><td class="r">${fmtNum(r.bedarf, 2)}</td><td class="r">${fmtNum(r.ausKisten, 2)}</td><td class="r">${r.fehlt > 0 ? fmtNum(r.fehlt, 2) : ''}</td></tr>`).join('')}
-      </tbody></table></div>
+      ${ko.o.direkt && (ko.o.status || 'offen') === 'abgeholt' ? `<p class="klein" style="margin-top:8px">Direkt ausgeliefert am ${fmtDate(ko.o.abgeholtAm)}${ko.o.ohneKisten ? ' – Ware war nicht in den Kisten' : ' – Ware kam aus den Kisten'}.</p>` : ''}
+      <!-- 3.7.16 (Keep it simple): „Gepackt“ nur noch einmal (unter der Pickliste), Seltenes hinter „Mehr …“; Tabelle „Bedarf“ entfällt -->
+      <div class="knopfleiste" style="margin-top:14px"><button class="btn" data-act="mehr">Mehr …</button></div></div>
     <div class="karte" style="padding:0"><h3 style="margin:14px 16px 4px">Pickliste – antippen, wiegen, bestätigen <span class="klein">${offenZeilen ? offenZeilen + ' offen' : 'alles erledigt ✓'}</span></h3>
       ${ko.picks.map((p, i) => `<div class="pick ${p.ist ? 'erledigt' : ''}" data-act="pick" data-i="${i}"><div class="kiste${p.hackTisch ? ' hack' : ''}${p.innTisch ? ' inn' : ''}${p.sonderfall ? ' sonder' : ''}">${p.hackTisch ? 'Hack' : p.innTisch ? 'Inner&shy;eien' : p.kiste === null ? '–' : p.kiste}</div><div class="menge">${pickMengeHtml(p)}</div><div><b>${esc(p.art)}</b>${p.nichtVak ? ` <span class="nvak">NICHT VAKUUMIEREN${p.nichtVak === 'einzeln' ? ' (einzeln)' : ''}</span>` : ''}${p.verpacken ? `<div class="klein">${esc(p.verpacken)}</div>` : ''}${p.hackTisch ? (ko.o.hackOk ? '<div class="klein ok fett">Hack-Zettel: verpackt ✓</div>' : '<div class="klein warn fett">Hack-Zettel: noch nicht abgehakt</div>') : p.innTisch ? (ko.o.innOk ? '<div class="klein ok fett">Innereien-Zettel: verpackt ✓</div>' : '<div class="klein warn fett">Innereien-Zettel: noch nicht abgehakt</div>') : ''}${p.ist && p.ist.vermerk ? `<div class="klein warn">Vermerk: ${esc(p.ist.vermerk)}</div>` : ''}</div><div class="klein r">${p.ist ? `<span class="ist">✓ ${istText(p.ist, p)}</span><br>` : p.wiegen ? '<span class="klein">wiegen</span><br>' : ''}${esc(p.platz)}${p.hand ? `<br><button class="btn klein ${p.kisteLeer ? 'rot' : ''}" data-act="kleer" data-i="${i}" style="margin-top:6px">${p.kisteLeer ? 'Kiste leer ✓' : 'Kiste leer'}</button>` : ''}</div></div>`).join('') || '<div style="padding:16px" class="klein">Nichts aus den Kisten zu holen.</div>'}
       <div class="knopfleiste pickende">${offenZeilen ? `<span class="klein platz">${offenZeilen} ${offenZeilen === 1 ? 'Zeile' : 'Zeilen'} offen</span>` : '<span class="klein platz ok">alles erledigt ✓</span>'}
@@ -1139,7 +1053,15 @@ function viewKommissionierung(q) {
   ui.acts.bschieben = async () => { if ((await verschiebenDialog(nr)) === 'weg') weiterNach(); };
   ui.acts.gepackt = async () => {
     const o = S.bestellungen.find(x => x.nr === nr);
-    if (offenZeilen && !(await frage('Noch nicht alles gewogen', `${offenZeilen} ${offenZeilen === 1 ? 'Zeile ist' : 'Zeilen sind'} noch nicht gewogen bzw. abgehakt. Trotzdem als gepackt melden?`, 'Trotzdem gepackt', 'Zurück'))) return;
+    // seit 3.7.15 (Wunsch Nutzer 08.12.): Knochen (SK/FK) nicht abgehakt → kurz „Knochen später extra?“. Ja = auf dem Zettel markiert
+    // (kommen beim Abholen dazu), Nein = zurück zum Kommissionieren. Sind sie abgehakt, läuft alles wie bisher.
+    const knochenOffen = ko.picks.filter(p => !p.ist && !p.spaeter && VAK_NEIN.includes(p.art));
+    if (knochenOffen.length) {
+      if (!(await frage('Knochen später extra?', `<b>${esc(knochenOffen.map(p => p.art).join(', '))}</b> ${knochenOffen.length === 1 ? 'ist' : 'sind'} noch nicht abgehakt.<br><span class="klein">Ja = auf dem Zettel markiert, kommt beim Abholen dazu. Nein = zurück zum Kommissionieren.</span>`, 'Ja', 'Nein'))) return;
+      for (const p of knochenOffen) spaeterSetzen(o, p.key, p.art, true);
+    }
+    const restOffen = ko.picks.filter(p => !p.ist && !p.spaeter && !VAK_NEIN.includes(p.art)).length;
+    if (restOffen && !(await frage('Noch nicht alles gewogen', `${restOffen} ${restOffen === 1 ? 'Zeile ist' : 'Zeilen sind'} noch nicht gewogen bzw. abgehakt. Trotzdem als gepackt melden?`, 'Trotzdem gepackt', 'Zurück'))) return;
     // 3.7.14: fehlt Ware (z. B. nach „Kiste leer“), vor dem Packen sagen und beim Bestellwert abziehen (vorher zählte die fehlende Ware mit)
     const fehltR = ((kommissionierung(S, o.nr) || {}).rows || []).filter(r => num(r.fehlt) > 0.05);
     if (fehltR.length && !(await frage('Es fehlt Ware', `Bei Nr. ${esc(nrText(o))} fehlt: <b>${esc(fehltR.map(r => `${r.art} ${fmtNum(r.fehlt, 2)} kg`).join(', '))}</b>. Das wird beim Bestellwert abgezogen. Trotzdem als gepackt melden?`, 'Trotzdem gepackt', 'Zurück'))) return;
@@ -1147,11 +1069,22 @@ function viewKommissionierung(q) {
     if (fehltR.length) o.fehltBeimPacken = Object.fromEntries(fehltR.map(r => [r.art, r2(num(r.fehlt))])); else delete o.fehltBeimPacken;
     if (!(await lagerDialog(o))) { if (fehltVorher) o.fehltBeimPacken = fehltVorher; else delete o.fehltBeimPacken; return; }
     wertAktualisieren(S, o, true);
-    const naechste = liste.slice(idx + 1).find(istOffen) || liste.slice(0, idx).find(istOffen) || liste[idx + 1];
+    // nach Auto: neu rechnen – nächste ist die erste offene der neuen Reihenfolge
+    const rfNeu = autoFolge ? kommReihenfolge(S, tn).liste.map(x => x.o) : null;
+    const naechste = rfNeu ? rfNeu.find(x => x.nr !== nr) : liste.slice(idx + 1).find(istOffen) || liste.slice(0, idx).find(istOffen) || liste[idx + 1];
     meldung(`Nr. ${nrText(o)} gepackt → ${lagerText(o)}.`);
     // seit 3.7.9 (Wunsch Nutzer): Zettel der Bestellung gleich drucken (A4, Druckfenster des Tablets – ganz ohne Fenster geht im Browser nicht)
     if (S.settings.druckBeimPacken !== false) docDrucken(docPick(kommissionierung(S, o.nr)));
     if (naechste) gehe('#/kommissionierung?nr=' + naechste.nr); else if (!ohneKisten) gehe('#/kommissionierung?nr=hof'); else render();
+  };
+  // „Mehr …“ (seit 3.7.16): seltene Aktionen in einem Fenster statt fünf Knöpfen auf der Seite
+  ui.acts.mehr = async () => {
+    const st = ko.o.status || 'offen';
+    const wahl = [['teilen', 'Als Bild teilen'], ['drucken', 'Drucken']]
+      .concat(st === 'offen' ? [['bteilen', 'Teilen – Teil auf anderen Termin …'], ['bschieben', 'Ganz auf anderen Termin …']] : [])
+      .concat(st !== 'abgeholt' ? [['direkt', 'Schon abgeholt (direkt ausgeliefert) …']] : []);
+    const k = await dialog(`Nr. ${nrText(ko.o)} – ${ko.o.name}`, `<div style="display:flex;flex-direction:column;gap:10px">${wahl.map(([a, t]) => `<button class="btn" data-k="${a}" style="min-height:54px;text-align:left">${esc(t)}</button>`).join('')}</div>`, [{ k: 'x', t: 'Abbrechen' }]);
+    if (k && k !== 'x' && ui.acts[k]) ui.acts[k]();
   };
   ui.acts.teilen = async () => { const d = docPick(ko); const r = await docTeilen(d, d.title); if (r === 'gespeichert') meldung('Bild gespeichert.'); };
   ui.acts.drucken = () => {
@@ -1176,7 +1109,7 @@ function viewHofladen() {
   for (const x of liste) { const key = x.h.tier + '|' + x.h.datum; let g = gruppen.find(y => y.key === key); if (!g) { g = { key, tier: x.h.tier, datum: x.h.datum, l: [], kg: 0, stk: 0, pk: 0 }; gruppen.push(g); } g.l.push(x); if (x.h.einheit === 'Stk') { g.stk += num(x.h.rest); g.kg += num(x.h.kg); } else g.kg += num(x.h.rest); if (x.h.paeckchen) g.pk++; }
   inhalt().innerHTML = `<div class="zeile" style="margin-bottom:12px"><h1 class="platz" style="margin:0">Reste an den Hofladen</h1>
     ${jahre.length > 1 ? `<select class="feld" style="width:auto" data-ch="jahr">${jahre.map(j => opt(j, j, j === jahr)).join('')}</select>` : ''}</div>
-    <div class="klein" style="margin-bottom:10px">Wird von „Tier abgeschlossen“ (Schlachttag → Kisten & Ladeplan) gefüllt: die beim Kommissionieren gewogenen Hofladen-Päckchen (mit Kühlauto-Kiste) – wo keine gewogen wurden, der rechnerische Rest in den Kisten.</div>
+    <div class="klein" style="margin-bottom:10px">Kommt beim Abschließen eines Tiers dazu.</div>
     <div class="spalten2"><div class="karte"><h3 style="margin-top:0">Summe ${jahr}</h3><table class="tab"><tbody>${sum.map(s => `<tr><td>${esc(s.art)}</td><td class="r fett">${fmtNum(s.summe, 2)} ${esc(s.einheit)}</td></tr>`).join('') || '<tr><td class="klein">noch nichts</td></tr>'}</tbody></table></div>
     <div>${gruppen.map((g, gi) => `<details class="karte hofgr" data-g="${gi}" style="padding:4px 14px;margin-bottom:8px"${ui.hofOffen === g.key ? ' open' : ''}><summary class="zeile" style="cursor:pointer;gap:14px"><span class="fett">${esc(g.tier)}</span><span>${fmtDate(g.datum)}</span><span class="klein">${g.l.length} ${g.l.length === 1 ? 'Eintrag' : 'Einträge'}${g.pk ? ` · ${g.pk} Päckchen` : ''} · ca. ${fmtNum(g.kg, 1)} kg${g.stk ? ` + ${fmtNum(g.stk)} Stk` : ''}</span><span class="klein" style="margin-left:auto">antippen ▾</span></summary><div class="hofrows"></div></details>`).join('') || '<div class="karte klein">keine Einträge</div>'}</div></div>`;
   // Zeilen erst beim Aufklappen aufbauen (seit 3.3 – ein Jahr hat schnell über 2000 Einträge, das ist auf dem Tablet zu langsam)
@@ -1456,7 +1389,7 @@ function tabAusbeute(z) {
       <td class="klein r" style="width:190px">${kref[a.name] ? `gewogen Ø <b>${fmtNum(kref[a.name].g, 0)} g</b> (${fmtNum(kref[a.name].stk)} Stk)${a.name !== OCHS ? ` <button class="btn klein" data-act="egref" data-i="${i}" title="Referenz aus dem Kommissionieren als Einzelgewicht übernehmen">übernehmen</button>` : ''}` : ''}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="klein" style="margin:6px 0 0">„gewogen Ø“ = Mittelwert aus dem Kommissionieren (Ist-Gewicht ÷ Stückzahl, Bestellungen und Hofladen-Päckchen).</p></div>
    <div class="karte"><h3 style="margin-top:0">Kommissionieren &amp; Hofladen verpacken</h3><div class="zeile oben">
-    ${feld('kommToleranz', 'Toleranz Ist zu Soll ± (%) – darüber Vermerk nötig')}${feld('abholGelbTage', 'Noch nicht abgeholt: gelb nach … Tagen seit dem Packen')}<label class="zeile" style="gap:10px;align-items:center;margin-top:22px"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="stja" data-f="druckBeimPacken"${st.druckBeimPacken !== false ? ' checked' : ''}> <span><b>Beim „Gepackt ✓ und weiter“ den Zettel drucken</b><br><span class="klein">öffnet den Druck der Bestellung (A4) – im Druckfenster nur noch „Drucken“ tippen</span></span></label></div>
+    ${feld('kommToleranz', 'Toleranz Ist zu Soll ± (%) – darüber automatischer Vermerk')}${feld('abholGelbTage', 'Noch nicht abgeholt: gelb nach … Tagen seit dem Packen')}<label class="zeile" style="gap:10px;align-items:center;margin-top:22px"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="stja" data-f="druckBeimPacken"${st.druckBeimPacken !== false ? ' checked' : ''}> <span><b>Beim „Gepackt ✓ und weiter“ den Zettel drucken</b><br><span class="klein">öffnet den Druck der Bestellung (A4) – im Druckfenster nur noch „Drucken“ tippen</span></span></label></div>
     <p class="klein">So werden die Reste für den Hofladen verpackt (je Päckchen, vakuumiert; jedes Päckchen wird gewogen):</p>
     <div class="tabwrap" style="max-width:760px"><table class="tab"><tbody>${hofArten.map(n => { const g = hofRegel(S, n); return `<tr data-art="${esc(n)}"><td class="fett">${esc(n)}</td>
       <td style="width:190px"><select class="feld" data-ch="hofregel" data-f="r">${[['stk', 'je … Stück'], ['kg', 'je … kg'], ['ganz', 'ganz lassen'], ['halb', 'ganze Stücke halbieren'], ['kiste', 'bleibt in der Kiste']].map(([v, t]) => opt(v, t, g.r === v)).join('')}</select></td>
@@ -1464,7 +1397,7 @@ function tabAusbeute(z) {
       <td class="klein">${n === BRATEN ? 'Teilstück wird abgefragt · Bürgermeisterstück ganz' : ''}</td></tr>`; }).join('')}</tbody></table></div></div>
    <div class="karte"><h3 style="margin-top:0">Einstellungen</h3><div class="zeile oben">
     ${feld('sgBulle', 'Standard-Schlachtgewicht Bulle (kg)')}${feld('sgRind', 'Standard-Schlachtgewicht Rind/Färse (kg)')}
-    ${feld('hackKiste', 'Hackfleisch je Metzgerkiste (kg)')}${feld('fettSiedProzent', 'Fettiges Hack: Anteil Siedfleisch (%)')}${feld('siedHackProzent', 'Siedfleisch, das bei Hack-Mangel ins Hack darf (höchstens %)')}${feld('terminMaxSG', 'Termin ohne Tier gilt als voll ab: Bulle mit … kg (leer = Standard Bulle)')}${feld('hackHof500Prozent', 'Hack für Hofladen: Anteil 500-g-Päckchen (%)')}${feld('kisteMax', 'Kiste max. (kg) – Packplan')}${feld('kisteAusnahme', 'Kiste in Ausnahmen bis (kg)')}
+    ${feld('hackKiste', 'Hackfleisch je Metzgerkiste (kg)')}${feld('fettSiedProzent', 'Fettiges Hack: Anteil Siedfleisch (%)')}${feld('siedHackProzent', 'Siedfleisch, das bei Hack-Mangel ins Hack darf (höchstens %)')}${feld('terminMaxSG', 'Termin ohne Tier gilt als voll ab: Bulle mit … kg (leer = Standard Bulle)')}${feld('hackHof500Prozent', 'Hack für Hofladen: Anteil 500-g-Päckchen (%)')}${feld('kisteAusnahme', 'Hack-Kiste höchstens (kg)')}
 
 </div></div>
    <div class="karte"><h3 style="margin-top:0">Lagerplatz nach dem Packen</h3><p class="klein">Kühlschrank, wenn weniger Artikel als … <b>und</b> leichter als … kg – sonst Metzgerkiste im Kühlauto. Ein Genusspaket zählt als ein Artikel.</p><div class="zeile oben">
@@ -1654,7 +1587,7 @@ async function abholDialog(o) {
   if ((o.status || 'offen') !== 'abgeholt') wertAktualisieren(S, o); // 3.7.14: Wert mit den aktuellen Preisen zeigen
   const wert = has(o.endbetrag) ? `<b style="font-size:24px">${fmtEur(o.endbetrag)}</b> <span class="klein">${o.endAuto ? 'aus den Gewichten beim Kommissionieren' : 'eingetragen'}</span>` : `<b style="font-size:24px">ca. ${fmtEur(schaetzpreis(S, o))}</b> <span class="klein">Schätzpreis (noch nichts gewogen)</span>`;
   const k = await dialog(`Nr. ${nrText(o)} abgeholt`, `<p style="font-size:19px"><b>${esc(o.name)}</b>${o.lagerOrt ? ' · ' + esc(lagerText(o)) : ''}</p>
-    <p>Wert für die Kasse (Richtwert): ${wert}</p>${o.packNotiz ? `<div class="packnotiz"><span class="klein">Notiz zur Bestellung</span><div>${esc(o.packNotiz).replace(/\n/g, '<br>')}</div></div>` : ''}<p>Ist schon bezahlt?</p>`,
+    <p>Wert für die Kasse (Richtwert): ${wert}</p>${o.packNotiz ? `<div class="packnotiz"><span class="klein">Notiz</span><div>${esc(o.packNotiz).replace(/\n/g, '<br>')}</div></div>` : ''}<p>Ist schon bezahlt?</p>`,
     [{ k: 'x', t: 'Abbrechen' }, { k: 'offen', t: 'Bezahlung offen', cls: 'rot' }, { k: 'ok', t: 'Bezahlt ✓', cls: 'haupt' }]);
   if (k !== 'ok' && k !== 'offen') return false;
   statusSetzen(S, o, 'abgeholt', k === 'offen'); return true;

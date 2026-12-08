@@ -151,6 +151,9 @@ textarea.feld { min-height: 70px; }
 .doc-h { font-weight: 700; font-size: 18px; color: var(--braun); margin: 16px 0 6px; }
 .doc-text { margin: 4px 0; }
 .doc-text.warn { color: var(--rot); }
+/* 3.7.15: beim Abholen dazu – auch schwarz/weiß deutlich (Rahmen, fett, keine Farbe nötig) */
+.doc-text.kasten { border: 3px solid #000; padding: 8px 12px; font-size: 1.2em; color: #000; margin: 8px 0; }
+.doc-tab tr.spaeter td, .doc-tab tr.spaeter.fett td { border-top: 3px solid #000; border-bottom: 3px solid #000; background: #fff; color: #000; font-weight: 800; }
 .doc-kv td { padding: 3px 14px 3px 0; }
 .doc-tab { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
 .doc-tab th { background: #e3efd3; text-align: left; padding: 6px 8px; font-size: 14px; }
@@ -378,3 +381,6 @@ td .btn.klein + .btn.klein { margin-left: 0; margin-top: 8px; }
 .auto-feld .kfrei { border: 1px dashed #d8cbb8; border-radius: 6px; min-height: 22px; }
 .auto-feld.voll .fn .klein { color: var(--rot, #b33); font-weight: 700; }
 .dz.ueber { outline: 3px solid var(--gruen-d); outline-offset: 2px; background: #eef7e8; }
+
+/* 3.7.16: Spalte „Packungen“ im Bestellformular nur auf Antippen */
+.art-tab.ohnepack .packspalte { display: none; }

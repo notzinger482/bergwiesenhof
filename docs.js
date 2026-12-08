@@ -11,7 +11,7 @@ function docHtml(doc) {
   h += '</div>';
   for (const b of doc.blocks) {
     if (b.type === 'h') h += `<div class="doc-h">${esc(b.text)}</div>`;
-    else if (b.type === 'text') h += `<div class="doc-text${b.bold ? ' fett' : ''}${b.warn ? ' warn' : ''}">${esc(b.text).replace(/\n/g, '<br>')}</div>`;
+    else if (b.type === 'text') h += `<div class="doc-text${b.bold ? ' fett' : ''}${b.warn ? ' warn' : ''}${b.kasten ? ' kasten' : ''}">${esc(b.text).replace(/\n/g, '<br>')}</div>`;
     else if (b.type === 'kv') h += '<table class="doc-kv">' + b.rows.map(r => `<tr><td>${esc(r[0])}</td><td class="fett">${esc(r[1])}</td><td>${esc(r[2] || '')}</td></tr>`).join('') + '</table>';
     else if (b.type === 'table') {
       const sw = b.fest ? (b.widths || []).reduce((a, w) => a + w, 0) : 0; // feste Spaltenbreiten nur, wo ausdrücklich gewünscht

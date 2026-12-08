@@ -358,7 +358,7 @@ const DEFAULTS = {
    "name": "Mitte rechts",
    "hoehe": 3,
    "reihenfolge": 4,
-   "zugang": "wenn hinten rechts leer",
+   "zugang": "wenn vorne rechts oder hinten rechts leer",
    "spaeter": false
   },
   {
@@ -379,7 +379,7 @@ const DEFAULTS = {
    "name": "vorne Mitte",
    "hoehe": 4,
    "reihenfolge": 7,
-   "zugang": "wenn Mitte leer",
+   "zugang": "wenn vorne rechts leer",
    "spaeter": false
   },
   {
