@@ -307,6 +307,7 @@ function sonderOf(S, o) {
     const p = o.pos && o.pos[a.name];
     if (p && p.amStueck && a.amStueck && a.name !== OCHS) {
       const q = qty(S, o, a.name);
+      if (!(q > 0) && !(istWade(a, p) && num(p.anzahl) > 0)) continue; // seit 3.7.17: nur Haken ohne Menge → keine leere Zeile
       let w = istWade(a, p) ? 'Wade am Stück' : 'am Stück';
       if (istWade(a, p)) { if (num(p.anzahl) > 0) w = `${fmtNum(p.anzahl)} ${num(p.anzahl) > 1 ? 'Waden' : 'Wade'} am Stück`; }
       else if (num(p.anzahl) > 0) w += ` (${fmtNum(p.anzahl)} Stück${num(p.g) > 0 ? ' à ' + fmtNum(p.g) + ' g' : ''})`;
@@ -619,7 +620,7 @@ function formFehler(S, o) {
   }
   if (num(o.pakVak) > num(o.pakete)) f.push('Mehr vakuumierte Pakete als Genusspakete');
   // seit 3.6: keine leeren Bestellungen (z. B. nach „Auf verfügbare Menge kürzen“, wenn nichts mehr da ist)
-  if (!(num(o.pakete) > 0) && !S.artikel.some(a => qty(S, o, a.name) > 0 || (o.pos && o.pos[a.name] && o.pos[a.name].amStueck))) f.push('Die Bestellung ist leer – bitte etwas eintragen, auf einen anderen Termin legen oder die Bestellung löschen');
+  if (!(num(o.pakete) > 0) && !S.artikel.some(a => qty(S, o, a.name) > 0 || istWade(a, o.pos && o.pos[a.name]) && num(o.pos[a.name].anzahl) > 0)) f.push('Die Bestellung ist leer – bitte etwas eintragen, auf einen anderen Termin legen oder die Bestellung löschen');
   return f;
 }
 
@@ -717,7 +718,6 @@ function teilVorschlag(S, o, prozent) {
 // Bleibt nach dem Teilen noch etwas in der Bestellung? (seit 3.6 – sonst blieb eine leere Bestellung am vollen Termin)
 function teilBleibtEtwas(S, o, mengen) {
   if (num(o.pakete) > 0) return true;
-  if (Object.entries(o.pos || {}).some(([k, p]) => p && p.amStueck && !(qty(S, o, k) > 0))) return true;
   for (const r of teilZeilen(S, o)) if (r.bestellt - teilRunden(r, (mengen || {})[r.key]) > 1e-9) return true;
   return false;
 }
