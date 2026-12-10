@@ -336,7 +336,7 @@ function sonderOf(S, o) {
       }
     }
     const teilTxt = nG ? (s.art === BRATEN ? `${nG === 1 ? '1 ganzes Stück' : nG + '× ganzes Stück'} ${teil}` : `${nG === 1 ? '1 ganzes' : nG + '× ganzes'} ${s.art}`) : teil ? 'aus ' + teil : '';
-    out.push({ art: s.art, menge, ca, soll, teil, ganz: nG, sorte: s.art === HACK && HACK_SORTEN[s.sorte] ? s.sorte : '', metzger: s.metzger !== false,
+    out.push({ art: s.art, menge, ca, soll, teil, ganz: nG, frei: s.wunsch || '', teilTxt, sorte: s.art === HACK && HACK_SORTEN[s.sorte] ? s.sorte : '', metzger: s.metzger !== false,
       wunsch: [s.art === HACK && HACK_SORTEN[s.sorte] ? HACK_SORTEN[s.sorte] : '', teilTxt, s.wunsch || ''].filter(Boolean).join(' – ') });
   }
   return out;
@@ -2118,6 +2118,8 @@ function handZeileRechnen(S, k, tierName) {
   delete k.sonder;
   k.einh = handEinheit(S, k.art);
   if (k.teil && !teilAuswahl(S, k.art).length) delete k.teil;
+  // seit 3.7.19 (Fehler Nutzer 10.12.): neue Zeile ist erst Braten (Hochrippe) – auf Siedfleisch umgestellt blieb „Hochrippe“ hängen
+  if (k.teil && k.art !== BRATEN && !teilAuswahl(S, k.art).includes(k.teil)) delete k.teil;
   // Kistengewicht freiwillig (Wunsch Nutzer 26.11.): gewogen → k.kg = Gewicht, zählt (Hack/SK/FK) für die Ausbeute-Statistik
   const ist = num(k.kgIst) > 0 ? num(k.kgIst) : 0;
   if (k.art === OCHS) { k.kg = r3(handKg(S, k, tierName)); k.gew = ist || null; k.gewogen = !!ist; }
@@ -2609,8 +2611,9 @@ function kommissionierung(S, nr) {
           if (pz.length) verp += (verp ? ' · ' : '') + 'Paket: ' + pz.map(x => `${fmtNum(num(o.pakete) * num(x.anzahl))} × ${gText(paketG(S, x))}`).join(' + ');
         }
         if (c.k.info && c.k.art !== OCHS) verp = `${c.k.hand ? 'Notiz Kiste' : 'Kiste enthält'}: ${c.k.info}` + (verp ? ' · ' + verp : '');
+        const basis = verp; // ohne „aus Teilstück“ (für den Braten-Sonderwunsch, seit 3.7.19)
         if (q.teile && q.teile.length) verp = `aus ${q.teile.join(' / ')}` + (verp ? ' · ' + verp : '');
-        picks.push({ kiste: c.k.nr, menge: r2(m + 1e-9), roh: m, einheit: c.einheit, art: c.k.art, verpacken: verp, platz: c.k.platz || '', ...(q.hand ? { hand: true, stkHand: q.stk, kisteLeer: q.leer } : {}) });
+        picks.push({ kiste: c.k.nr, menge: r2(m + 1e-9), roh: m, einheit: c.einheit, art: c.k.art, verpacken: verp, basis, teile: q.teile || [], platz: c.k.platz || '', ...(q.hand ? { hand: true, stkHand: q.stk, kisteLeer: q.leer } : {}) });
       }
     }
     // Hackfleisch packt die Hilfsperson vorab am Hack-Tisch – hier nur als fertige Tüten, ohne Kistennummer
@@ -2647,6 +2650,17 @@ function kommissionierung(S, nr) {
       if (!s.metzger) { // mache ich selbst: aus der normalen Kiste, Hinweis an die Pick-Zeile dieses Artikels
         const pz = picks.find(p => p.art === s.art && !p.sonderfall && !p.hackTisch && !p.innTisch) || picks.find(p => p.art === s.art && !p.sonderfall);
         const txt = `SELBST: ${fmtNum(s.menge, 3)} ${(art(S, s.art) || {}).einheit || 'kg'}${s.wunsch ? ' „' + s.wunsch + '“' : ''} zuschneiden`;
+        // Braten aus einem bestimmten Teilstück (seit 3.7.19, Fehler Nutzer 10.12.): das gewünschte Teilstück steht vorne statt
+        // „aus Bürgermeisterstück · SELBST: … „aus Falsches Filet““; passt die Kiste nicht, steht dabei, wo das Teilstück liegt
+        if (pz && s.teil && pz.teile) {
+          const ganz = num(pz.menge) - num(s.menge) < 0.05, passt = !pz.teile.length || pz.teile.includes(s.teil); // ohne Teilstück an der Kiste (Kistenplan automatisch): kein Hinweis
+          const wo = passt ? '' : (() => { const nrs = [...new Set(ctx.rows.filter(k => k.art === s.art && k.teil === s.teil && k.nr !== pz.kiste).map(k => k.nr))];
+            return ` – NICHT in Kiste ${pz.kiste}` + (nrs.length ? ` (liegt in Kiste ${nrs.join(', ')})` : ''); })();
+          const kopf = `Sonderwunsch: ${ganz ? '' : 'davon ' + fmtNum(s.menge, 3) + ' kg '}${s.teilTxt}${wo}`;
+          const rest = ganz ? pz.basis : pz.verpacken;
+          pz.verpacken = [kopf, rest, s.frei ? `SELBST: „${s.frei}“` : ''].filter(Boolean).join(' · ');
+          continue;
+        }
         if (pz) pz.verpacken = (pz.verpacken ? pz.verpacken + ' · ' : '') + txt;
         continue;
       }
@@ -2666,6 +2680,7 @@ function kommissionierung(S, nr) {
     p.wiegen = !ohneWiegen(p.art);
     p.ist = (o.komm || {})[p.key] || null;
     p.spaeter = !p.ist && !!(o.spaeter || {})[p.key];
+    p.fehlt = !p.ist && !p.spaeter && (o.status || 'offen') !== 'offen'; // seit 3.7.19: beim Packen offen geblieben = fehlt
     p.stkSoll = has(p.stkHand) && p.stkHand > 0 ? Math.round(p.stkHand) : stkSoll(S, p);
   }
   // Anzeige der Menge so, wie bestellt (seit 3.7.3, Wunsch Nutzer): 2 kg → „2 kg“, 4x4 → „4 × 4 Stk“, 16 Stück → „16 Stk“
@@ -2975,6 +2990,8 @@ function standPruefen(x) {
   // seit 3.7.13: Bestellwert aus den Kommissionier-Gewichten – einmalig für Bestellungen ohne Endbetrag nachtragen (Hand-Endbeträge bleiben)
   // Zugang im Auto (seit 3.7.15, Angabe Nutzer 08.12.): Hack (vorne rechts) ist zuerst raus, dann kommt man über die rechte Tür
   // direkt an Mitte rechts und vorne Mitte – einmalig, nur wo noch der alte Standardtext steht
+  // seit 3.7.19: Teilstück, das nicht zum Artikel gehört (z. B. Siedfleisch „Hochrippe“), entfernen – bei jedem Laden, kostet nichts
+  (Array.isArray(x.kisten) ? x.kisten : []).forEach(k => { if (k && k.teil && k.art !== BRATEN && !teilAuswahl(x, k.art).includes(k.teil)) delete k.teil; });
   if (!x.settings.zugang3715) { const neu = { 'Mitte rechts': ['wenn hinten rechts leer', 'wenn vorne rechts oder hinten rechts leer'], 'vorne Mitte': ['wenn Mitte leer', 'wenn vorne rechts leer'] };
     (Array.isArray(x.auto) ? x.auto : []).forEach(f => { const n = Object.keys(neu).find(k => sameText(k, f.name)); if (n && sameText(f.zugang || '', neu[n][0])) f.zugang = neu[n][1]; }); x.settings.zugang3715 = true; }
   // seit 3.7.16 (Keep it simple): nur noch ein Notizfeld je Bestellung – die alte „Notiz intern“ wandert einmalig in die Notiz zur Bestellung

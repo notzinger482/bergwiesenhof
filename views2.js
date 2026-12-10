@@ -543,9 +543,11 @@ function docPick(ko) {
     blocks: [{ type: 'kv', rows: [['Lagerplatz', lagerText(o) || lagerOrtText(lagerVorschlag(S, o).ort), lagerText(o) ? '' : '(' + lagerVorschlag(S, o).grund + ')'], ['Sonderfälle (Metzger)', ko.sonder.join('; ') || '–']] },
       ...(o.packNotiz ? [{ type: 'text', bold: true, text: 'Notiz: ' + o.packNotiz }] : []),
       ...(ko.picks.some(p => p.spaeter) ? [{ type: 'text', warn: true, bold: true, kasten: true, text: '!! SPÄTER EXTRA (beim Abholen dazu) – nicht in dieser Kiste: ' + ko.picks.filter(p => p.spaeter).map(p => `${p.art} ${pickMengeText(p)}`).join(' · ') }] : []),
+      // seit 3.7.19 (Wunsch Nutzer 10.12.): beim Packen nicht gewogen/abgehakt = FEHLT, so deutlich wie die Knochen
+      ...(ko.picks.some(p => p.fehlt) ? [{ type: 'text', warn: true, bold: true, kasten: true, text: '!! FEHLT – nicht gepackt: ' + ko.picks.filter(p => p.fehlt).map(p => `${p.art} ${pickMengeText(p)}`).join(' · ') }] : []),
       { type: 'table', head: ['✓', 'Kiste', 'Soll', 'Ist', 'Inhalt', 'verpacken', 'Stellplatz'], widths: [0.5, 0.9, 1.1, 1.3, 2.2, 3.8, 2.2], align: ['', 'r', 'r', 'r', '', '', ''],
-        rows: ko.picks.map(p => [p.ist ? '✓' : p.spaeter ? '✗' : '☐', p.hackTisch ? 'Hack-Tisch' : p.innTisch ? 'Innereien' : p.kiste === null ? '–' : p.kiste, pickMengeText(p), p.ist ? istText(p.ist, p) : p.spaeter ? 'SPÄTER EXTRA' : '', p.spaeter ? '>> ' + p.art + ' <<' : p.art, (p.nichtVak ? `NICHT VAKUUMIEREN${p.nichtVak === 'einzeln' ? ' (einzeln)' : ''}\n` : '') + p.verpacken + (p.ist && p.ist.vermerk ? '\nVermerk: ' + p.ist.vermerk : ''), p.platz]),
-        rowClass: ko.picks.map(p => p.spaeter ? 'spaeter fett' : p.ist && p.ist.vermerk ? 'rot' : p.ist ? 'erledigt' : ''), leer: 'keine Kisten eingetragen' },
+        rows: ko.picks.map(p => [p.ist ? '✓' : p.spaeter || p.fehlt ? '✗' : '☐', p.hackTisch ? 'Hack-Tisch' : p.innTisch ? 'Innereien' : p.kiste === null ? '–' : p.kiste, pickMengeText(p), p.ist ? istText(p.ist, p) : p.spaeter ? 'SPÄTER EXTRA' : p.fehlt ? 'FEHLT' : '', p.spaeter || p.fehlt ? '>> ' + p.art + ' <<' : p.art, (p.nichtVak ? `NICHT VAKUUMIEREN${p.nichtVak === 'einzeln' ? ' (einzeln)' : ''}\n` : '') + p.verpacken + (p.ist && p.ist.vermerk ? '\nVermerk: ' + p.ist.vermerk : ''), p.platz]),
+        rowClass: ko.picks.map(p => p.spaeter || p.fehlt ? 'spaeter fett' : p.ist && p.ist.vermerk ? 'rot' : p.ist ? 'erledigt' : ''), leer: 'keine Kisten eingetragen' },
       ...ko.rows.filter(r => r.fehlt > 0).map(r => ({ type: 'text', warn: true, text: `Fehlt: ${fmtNum(r.fehlt, 2)} ${r.einheit} ${r.art}` }))], footer: fussZeile() };
 }
 
@@ -1072,7 +1074,11 @@ function viewKommissionierung(q) {
     const fehltR = ((kommissionierung(S, o.nr) || {}).rows || []).filter(r => num(r.fehlt) > 0.05);
     if (fehltR.length && !(await frage('Es fehlt Ware', `Bei Nr. ${esc(nrText(o))} fehlt: <b>${esc(fehltR.map(r => `${r.art} ${fmtNum(r.fehlt, 2)} kg`).join(', '))}</b>. Das wird beim Bestellwert abgezogen. Trotzdem als gepackt melden?`, 'Trotzdem gepackt', 'Zurück'))) return;
     const fehltVorher = o.fehltBeimPacken;
-    if (fehltR.length) o.fehltBeimPacken = Object.fromEntries(fehltR.map(r => [r.art, r2(num(r.fehlt))])); else delete o.fehltBeimPacken;
+    const fehltNeu = Object.fromEntries(fehltR.map(r => [r.art, num(r.fehlt)]));
+    // seit 3.7.19: offen gebliebene Zeilen (nicht gewogen/abgehakt, nicht „später“) zählen nicht im Bestellwert
+    for (const p of ko.picks.filter(p => !p.ist && !p.spaeter)) { const a = art(S, p.art) || {}; fehltNeu[p.art] = (fehltNeu[p.art] || 0) + (p.einheit === 'Stk' ? num(p.menge) * num(a.stueckG) / 1000 : num(p.menge)); }
+    for (const k of Object.keys(fehltNeu)) fehltNeu[k] = r2(fehltNeu[k]);
+    if (Object.keys(fehltNeu).length) o.fehltBeimPacken = fehltNeu; else delete o.fehltBeimPacken;
     if (!(await lagerDialog(o))) { if (fehltVorher) o.fehltBeimPacken = fehltVorher; else delete o.fehltBeimPacken; return; }
     wertAktualisieren(S, o, true);
     // nach Auto: neu rechnen – nächste ist die erste offene der neuen Reihenfolge
