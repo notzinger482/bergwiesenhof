@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.26';
+const APP_VERSION = '3.7.28';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -40,8 +40,18 @@ function kopfStatus(txt, warn) {
 // ---------- Meldungen / Dialoge ----------
 let meldTimer;
 function meldung(txt, rot) {
-  const m = $('#meldung'); m.textContent = txt; m.className = 'auf' + (rot ? ' rot' : '');
+  const m = $('#meldung'); m.onclick = null; m.textContent = txt; m.className = 'auf' + (rot ? ' rot' : '');
   clearTimeout(meldTimer); meldTimer = setTimeout(() => { m.className = ''; }, rot ? 6000 : 3200);
+}
+// seit 3.7.27 (Wunsch Nutzer 11.12.): nach „abgeholt“ 8 Sekunden Hinweis mit Lagerplatz (groß) und Knopf „Rückgängig“ –
+// falls zu schnell getippt und der Lagerplatz nicht gelesen wurde. Rückgängig = Bestellung wieder genau wie vorher (gepackt, Lagerplatz bleibt).
+function meldungRueckgaengig(html, rueck) {
+  const m = $('#meldung');
+  m.innerHTML = `<div class="platz">${html}</div><button class="btn" type="button">Rückgängig</button>`;
+  m.className = 'auf mitknopf';
+  const zu = () => { clearTimeout(meldTimer); m.className = ''; m.onclick = null; };
+  m.onclick = e => { if (!e.target.closest('button')) return; zu(); rueck(); };
+  clearTimeout(meldTimer); meldTimer = setTimeout(zu, 8000);
 }
 // knöpfe: [{k:'ja', t:'Ja', cls:'haupt'}] -> Promise<key|null>
 function dialog(titel, html, knoepfe = [{ k: 'ok', t: 'OK', cls: 'haupt' }]) {
@@ -256,7 +266,7 @@ function viewStart() {
   ui.acts.tier = el => gehe('#/schlachttag/menge?tier=' + encodeURIComponent(el.dataset.t));
   ui.acts.termin = el => gehe('#/termin/' + encodeURIComponent(el.dataset.id));
   ui.acts.zbest = el => gehe('#/bestellung/' + el.dataset.nr);
-  ui.acts.abgeholtNa = async el => { const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return; if (await abholDialog(o)) { ui.abholSuche = ''; speichern(); meldung(`Nr. ${nrText(o)} abgeholt${o.zahlungOffen ? ' – Bezahlung offen' : ''}.`); render(); } };
+  ui.acts.abgeholtNa = async el => { const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return; if (await abholDialog(o)) { ui.abholSuche = ''; speichern(); render(); } };
   const aSuch = $('#abholSuche');
   if (aSuch) {
     const filtern = () => {
@@ -355,6 +365,8 @@ function viewBestellung(nr, q, vorlage) {
     // Termin hat schon ein Tier → Bestellung gleich auf das Tier (seit 3.6; vorher landete sie als „Termin ohne Tier“ und fehlte beim Tier)
     if (q && q.get('termin') && terminById(S, q.get('termin'))) { const gl = terminTiere(S, terminById(S, q.get('termin'))); if (gl.length) o.tier = gl[0].name; else { o.tier = 'Warteliste'; o.termin = q.get('termin'); } }
   }
+  // seit 3.7.28: alte Filet-Bestellung „2 Filet“ (Anzahl ohne g, ohne ganz) im Formular in kg umrechnen (Stückgewicht wie bisher) – gespeichert wird erst mit „Speichern“
+  for (const n of GANZ_ZEILE) { const p = o.pos && o.pos[n]; if (p && num(p.anzahl) > 0 && !(num(p.g) > 0) && !(num(p.menge) > 0) && !ganzZeileSonder(o, n)) { const kg = qty(S, o, n); p.menge = kg > 0 ? r3(kg) : null; p.anzahl = null; } }
   ui.o = o; ui.formDirty = false; ui.packZeigen = false; ui.formVors = null; clearTimeout(ui.formTimer);
   titel(nr ? `Bestellung Nr. ${nrText(o)}` : 'Neue Bestellung');
   const st = S.settings;
@@ -366,10 +378,10 @@ function viewBestellung(nr, q, vorlage) {
       <td class="name">${esc(a.name)}${teilAuswahl(S, a.name).length ? teilZeileHtml(o, a.name) : ''}</td>
       <td style="width:76px">${kgArt ? `<input class="feld zahl" inputmode="numeric" data-in="pos" data-f="anzahl" value="${has(p.anzahl) ? fmtIn(p.anzahl, 3) : ''}" placeholder="Anz.">` : ''}</td>
       <td style="width:86px">${kgArt ? `<input class="feld zahl" inputmode="numeric" data-in="pos" data-f="g" value="${has(p.g) ? fmtIn(p.g, 0) : ''}" placeholder="g">` : ''}</td>
-      <td style="width:96px"><input class="feld zahl" inputmode="decimal" data-in="pos" data-f="menge" value="${has(p.menge) ? fmtIn(p.menge, 3) : ''}" placeholder="${eh === 'kg' ? 'kg' : eh}"></td>
+      <td style="width:96px"><input class="feld zahl${kgArt ? ' auto' : ''}" inputmode="decimal" data-in="pos" data-f="menge" value="${has(p.menge) ? fmtIn(p.menge, 3) : ''}" placeholder="${eh === 'kg' ? 'kg' : eh}"${kgArt ? ' readonly' : ''}></td>
       <td class="einh">${eh === 'Btl' ? `Btl<br><span class="klein">à ${a.beutelG} g</span>` : eh}</td>
       <td class="packspalte" style="width:150px">${kgArt ? `<input class="feld klein" data-in="pos" data-f="pack" value="${esc(p.pack || '')}" placeholder="${a.name === HACK ? 'z. B. 2x500+700' : a.name === 'Rouladen' ? 'z. B. 4+4 Stk' : ''}"><div class="klein packinfo">${(() => { const r = p.pack ? packParse(S, a, p.pack) : null; return r ? esc(r.fehler || '= ' + r.text) : ''; })()}</div>` : ''}</td>
-      <td class="c">${a.amStueck ? `<label class="check"><input type="checkbox" data-in="pos" data-f="amStueck"${p.amStueck ? ' checked' : ''}></label>` : ''}</td>
+      <td class="c">${a.amStueck ? `<label class="check"><input type="checkbox" data-in="pos" data-f="amStueck"${p.amStueck ? ' checked' : ''}></label>` : GANZ_ZEILE.includes(a.name) || a.name === BRATEN ? `<label class="check ganzzeile"${ganzZeileMoeglich(o, a.name) ? '' : ' style="display:none"'}><input type="checkbox" data-in="ganzzeile"${ganzZeileSonder(o, a.name) ? ' checked' : ''}></label>` : ''}</td>
       <td class="c"><label class="check"><input type="checkbox" data-in="pos" data-f="vak"${istVak(o.pos[a.name] || { vak: vakStandard(a.name) }) ? ' checked' : ''}></label></td>
     </tr>`;
   }).join('');
@@ -419,7 +431,7 @@ function viewBestellung(nr, q, vorlage) {
     </div>
     <div class="karte">
       <h3 style="margin-top:0">Einzelartikel</h3>
-      <div class="zeile klein" style="margin-bottom:6px;gap:10px;align-items:center"><span class="platz">Anzahl × g oder Menge eintragen. „vak.“ ist vorbelegt (kostenlos).</span>${packAn ? '' : '<button class="btn klein" data-act="packZeigen">Verschiedene Packungen …</button>'}</div>
+      <div class="zeile klein" style="margin-bottom:6px;gap:10px;align-items:center"><span class="platz">Anzahl × g eintragen, die Menge rechnet sich selbst (Beutel und Stück direkt; ganzes Filet: Anzahl + „am Stück“). „vak.“ ist vorbelegt (kostenlos).</span>${packAn ? '' : '<button class="btn klein" data-act="packZeigen">Verschiedene Packungen …</button>'}</div>
       <table class="tab art-tab${packAn ? '' : ' ohnepack'}"><thead><tr><th>Artikel</th><th class="r">Anzahl</th><th class="r">× g</th><th class="r">= Menge</th><th></th><th class="packspalte">Packungen</th><th class="c">am Stück</th><th class="c">vak.</th></tr></thead><tbody>${artRows}</tbody></table>
       <div class="summenleiste"><div class="platz" id="summe"></div>
         <button class="btn" data-act="leeren">${nr ? 'Abbrechen' : 'Leeren'}</button>
@@ -441,7 +453,9 @@ function viewBestellung(nr, q, vorlage) {
         const an = num(p.anzahl), g = num(p.g);
         // vorher automatisch berechnet/geschätzt? (muss VOR dem Entfernen der Klassen gemerkt werden)
         const warAuto = mF.classList.contains('auto') || mF.classList.contains('schaetz');
-        mF.classList.remove('auto', 'schaetz', 'fehlt'); mF.readOnly = false;
+        const gesperrt = !!$('[data-f=anzahl]', tr); // seit 3.7.28 (Wunsch Patrick 11.12.): wo es Anzahl × g gibt, ist „= Menge“ nur Ergebnis
+        mF.classList.remove('auto', 'schaetz', 'fehlt'); mF.readOnly = gesperrt; if (gesperrt) mF.classList.add('auto');
+        const gF = $('[data-f=g]', tr); if (gF && (GANZ_ZEILE.includes(a.name) || a.name === BRATEN)) { const gz = !!ganzZeileSonder(o, a.name); gF.readOnly = gz; gF.classList.toggle('auto', gz); if (gz) gF.value = ''; } // Filet am Stück: „× g“ leer und gesperrt (seit 3.7.28)
         if (an > 0 && g > 0) { mF.value = fmtIn(an * g / 1000, 3); mF.classList.add('auto'); mF.readOnly = true; }
         else if (an > 0 && !(num(p.menge) > 0)) {
           const sg = posStueckG(S, a, p, Object.assign({}, o, { tier: o.tier || vors }));
@@ -546,6 +560,14 @@ function viewBestellung(nr, q, vorlage) {
     }
     else {
       p[f] = el.value.trim() === '' ? null : num(el.value);
+      // seit 3.7.28: „= Menge“ ist gesperrt – alte Menge (nur kg, ohne Anzahl) beim Eintippen von Anzahl/g merken und ersetzen; Anzahl und g wieder leer → alte Menge zurück
+      // Filet am Stück (seit 3.7.28): Anzahl = Zahl der ganzen Filets (Sonderwunsch zieht mit; Anzahl leer = Haken weg)
+      { const gs = f === 'anzahl' ? ganzZeileSonder(o, a.name) : null;
+        if (gs) { if (num(p.anzahl) > 0) { gs.ganz = Math.max(1, Math.round(num(p.anzahl))); gs.eingabe = String(gs.ganz); gs.menge = sonderMengeIntern(gs); } else { gs.ganz = 0; if (gs.teil) zeileMenge(o, gs); else o.sonder.splice(o.sonder.indexOf(gs), 1); } $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); teilZeilenAuffrischen(o); } }
+      if ((f === 'anzahl' || f === 'g') && feldEl('anzahl')) {
+        if (has(p.menge) && p.mengeAlt === undefined && !p.pack) p.mengeAlt = p.menge;
+        if (has(p.anzahl) || has(p.g)) p.menge = null; else if (p.mengeAlt !== undefined) { p.menge = p.mengeAlt; delete p.mengeAlt; }
+      }
       if (['menge', 'anzahl', 'g'].includes(f) && p.pack) { delete p.pack; if (feldEl('pack')) { feldEl('pack').value = ''; feldEl('pack').classList.remove('fehlerfeld'); } }
     }
     if (!has(p.menge) && !has(p.anzahl) && !has(p.g) && !p.pack && !p.amStueck && istVak(p) === vakStandard(a.name)) delete o.pos[a.name];
@@ -561,7 +583,23 @@ function viewBestellung(nr, q, vorlage) {
     const a = S.artikel[+el.closest('tr').dataset.i], L = o.sonder.filter(x => x.art === a.name);
     let s = L[0];
     if (!el.value) { if (s) { s.teil = ''; if (s.zeile && !String(s.wunsch || '').trim()) o.sonder.splice(o.sonder.indexOf(s), 1); } }
-    else { if (!s) { s = { art: a.name, menge: null, wunsch: '', zeile: true }; o.sonder.push(s); } s.teil = el.value; if (s.zeile) zeileMenge(o, s); }
+    else { if (!s) { s = { art: a.name, menge: null, wunsch: '', zeile: true }; o.sonder.push(s); } s.teil = el.value; if (s.zeile && num(s.ganz) > 0 && !GANZ_TEILE.includes(s.teil)) s.ganz = 0; if (s.zeile && num(s.ganz) > 0) { s.eingabe = String(s.ganz); s.menge = sonderMengeIntern(s); } else if (s.zeile) zeileMenge(o, s); }
+    $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); teilZeilenAuffrischen(o);
+    ui.formDirty = true; aktualisieren();
+  };
+  // „am Stück“ in der Artikelzeile (seit 3.7.28, Wunsch Patrick 11.12.): Filet, Braten mit Bürgermeisterstück/Falschem Filet –
+  // Haken = ganze Stücke: Anzahl (leer → 1), „× g“ geleert und gesperrt; Sonderwunsch „ganz“ (Anzahl Stücke), Menge = Anzahl × geschätztes Stückgewicht
+  ui.ins.ganzzeile = el => {
+    const a = S.artikel[+el.closest('tr').dataset.i], tr = el.closest('tr');
+    let s = o.sonder.find(x => x.art === a.name && x.zeile);
+    if (el.checked) {
+      const p = o.pos[a.name] = o.pos[a.name] || { vak: vakStandard(a.name) };
+      if (has(p.menge) && p.mengeAlt === undefined) p.mengeAlt = p.menge;
+      p.anzahl = Math.max(1, Math.round(num(p.anzahl))); p.g = null; p.menge = null; delete p.pack;
+      $('[data-f=anzahl]', tr).value = fmtIn(p.anzahl, 0); $('[data-f=g]', tr).value = '';
+      if (!s) { s = { art: a.name, menge: null, wunsch: '', zeile: true }; o.sonder.push(s); }
+      s.ganz = p.anzahl; s.eingabe = String(p.anzahl); s.menge = sonderMengeIntern(s);
+    } else if (s) { s.ganz = 0; if (s.teil) zeileMenge(o, s); else if (!String(s.wunsch || '').trim()) o.sonder.splice(o.sonder.indexOf(s), 1); }
     $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join('');
     ui.formDirty = true; aktualisieren();
   };
@@ -584,7 +622,7 @@ function viewBestellung(nr, q, vorlage) {
       const inp = $(`tr[data-i="${S.artikel.findIndex(a => a.name === s.art)}"] [data-f=menge]`); if (inp) inp.value = fmtIn(p.menge, 3);
     }
     if (neuZeichnen) $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join('');
-    if (f === 'teil' || f === 'art' || f === 'ganz') teilZeilenAuffrischen(o);
+    if (f === 'teil' || f === 'art' || f === 'ganz' || f === 'menge') teilZeilenAuffrischen(o);
     ui.formDirty = true; aktualisieren();
   };
   ui.acts.uebernehmen = () => {
@@ -640,13 +678,14 @@ function teilZeileHtml(o, artName) {
   return `<select class="feld klein teilzeile" data-in="teilzeile">${opt('', 'Teilstück egal', !cur)}${teilAuswahl(S, artName).map(n => opt(n, n, n === cur)).join('')}</select>`;
 }
 function teilZeilenAuffrischen(o) {
+  $$('.art-tab [data-in=ganzzeile]').forEach(cb => { const a = S.artikel[+cb.closest('tr').dataset.i]; cb.checked = !!ganzZeileSonder(o, a.name); cb.closest('label').style.display = ganzZeileMoeglich(o, a.name) ? '' : 'none'; }); // Filet am Stück (seit 3.7.28)
   $$('.art-tab tbody tr').forEach(tr => { const a = S.artikel[+tr.dataset.i], td = $('td.name', tr); if (a && td && teilAuswahl(S, a.name).length) td.innerHTML = esc(a.name) + teilZeileHtml(o, a.name); });
 }
 // automatisch angelegter Sonderwunsch (s.zeile) bekommt immer die ganze bestellte Menge
 function zeileMenge(o, s) { const q = qty(S, o, s.art); s.eingabe = q > 0 ? fmtIn(q * 1000, 0) : ''; s.menge = sonderMengeIntern(s); }
 function zeilenSonderSync(o, artName) {
   const L = (o.sonder || []).filter(x => x.art === artName);
-  if (L.length !== 1 || !L[0].zeile) return false;
+  if (L.length !== 1 || !L[0].zeile || num(L[0].ganz) > 0) return false; // ganzes Stück (Filet am Stück, seit 3.7.28) bleibt 1 Stück
   const vor = L[0].menge; zeileMenge(o, L[0]); return vor !== L[0].menge;
 }
 function letzteBestellungVon(name) {
@@ -686,7 +725,7 @@ function sonderZeile(s, i) {
     ${teilAuswahl(S, s.art).length || ganzArt(S, s.art) ? `<div class="zeile" style="flex-wrap:nowrap;margin-bottom:6px;gap:12px;align-items:center">
     ${teilAuswahl(S, s.art).length ? `<select class="feld" style="flex:1;min-width:0" data-in="sonder" data-f="teil" title="Teilstück für den Metzger">${opt('', 'Teilstück egal', !s.teil)}${teilAuswahl(S, s.art).map(n => opt(n, n, s.teil === n)).join('')}</select>` : ''}
     ${ganzArt(S, s.art) ? `<label style="white-space:nowrap;flex:none;display:inline-flex;align-items:center;gap:6px;height:46px;padding-right:4px"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-in="sonder" data-f="ganz"${num(s.ganz) > 0 ? ' checked' : ''}> ganz</label>` : ''}</div>
-    ${num(s.ganz) > 0 ? `<div class="klein" style="margin:-2px 0 6px;color:#777">${(() => { const g = ganzStueckKg(S, (ui.o || {}).tier, s.art, s.teil); return g ? `ganzes Stück je ca. ${fmtNum(g.kg, 1)} kg (mind. ${fmtNum(g.min, 1)} kg) – rechts die Menge passend eintragen` : 'bitte das Teilstück wählen'; })()}</div>` : ''}` : ''}
+    ${num(s.ganz) > 0 ? `<div class="klein" style="margin:-2px 0 6px;color:#777">${(() => { const g = ganzStueckKg(S, (ui.o || {}).tier, s.art, s.teil); return g ? `ganzes Stück je ca. ${fmtNum(g.kg, 1)} kg (mind. ${fmtNum(g.min, 1)} kg) – ${s.zeile ? 'aus „am Stück“ in der Artikelzeile' : 'rechts die Menge passend eintragen'}` : 'bitte das Teilstück wählen'; })()}</div>` : ''}` : ''}
     <div class="zeile" style="flex-wrap:nowrap">
     <select class="feld sonder-sorte" style="width:250px;${s.art === HACK ? '' : 'display:none'}" data-in="sonder" data-f="sorte" title="fettig: zählt zur Hälfte als Siedfleisch · mager: zählt als Bugstück">${opt('', 'Hack normal', !s.sorte)}${opt('fettig', 'besonders fettig (½ Siedfleisch)', s.sorte === 'fettig')}${opt('mager', 'besonders mager (Bugstück)', s.sorte === 'mager')}</select>
     <input class="feld" style="flex:1" data-in="sonder" data-f="wunsch" value="${esc(s.wunsch || '')}" placeholder="Wunsch / Vorgabe"></div></div>`;
@@ -706,6 +745,7 @@ async function bestellungSpeichern(o) {
   for (const [k, p] of Object.entries(o.pos)) {
     const a = art(S, k);
     if (!a) { delete o.pos[k]; continue; }
+    delete p.mengeAlt; // nur fürs Formular (seit 3.7.28)
     if (a.einheit !== 'Stk' && !a.beutelG && num(p.anzahl) > 0 && num(p.g) > 0) p.menge = null; // automatisch
     if (!has(p.menge) && !has(p.anzahl) && !p.amStueck) delete o.pos[k];
   }

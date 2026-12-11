@@ -66,6 +66,12 @@ const sameText = (a, b) => String(a || '').trim().toLowerCase() === String(b || 
 // ---------- Artikel / Preisliste ----------
 const art = (S, name) => S.artikel.find(a => a.name === name);
 const istOrgan = name => ORGANE.includes(name);
+// seit 3.7.28 (Wunsch Nutzer 11.12.): Filet ohne geschätztes Stückgewicht. Anzahl + Haken „am Stück“ = ganze Filets (Sonderwunsch ganz, je die Hälfte der Filet-Ausbeute),
+// ohne Haken nur Anzahl × g (Abschnitt). Alte Bestellungen „2 Filet“ ohne g rechnen weiter mit dem Stückgewicht.
+// Dasselbe beim Braten, wenn in der Zeile Bürgermeisterstück oder Falsches Filet gewählt ist (Wunsch Nutzer 11.12.).
+const GANZ_ZEILE = ['Filet'], GANZ_TEILE = ['Bürgermeisterstück', 'Falsches Filet (Buglende)'];
+const ganzZeileSonder = (o, name) => (o && o.sonder || []).find(s => s && s.art === name && s.zeile && num(s.ganz) > 0);
+const ganzZeileMoeglich = (o, name) => GANZ_ZEILE.includes(name) || (name === 'Braten' && (o && o.sonder || []).some(s => s && s.art === name && s.zeile && GANZ_TEILE.includes(s.teil)));
 const einheitForm = a => a.beutelG > 0 ? 'Btl' : a.einheit; // wie im Eingabeblatt: kg / Btl / Stk
 // Anteil am Schlachtgewicht: Bulle = a.anteil; Rind = a.anteilRind (oder Bulle-Werte, wenn „Werte übernehmen“)
 // ---------- Genusspaket: feste Zusammensetzung (Einstellungen → Genusspaket) ----------
@@ -81,7 +87,7 @@ const wadeKg = (S, tierName) => {
   const n = has(S.settings.maxWaden) && num(S.settings.maxWaden) > 0 ? num(S.settings.maxWaden) : 4;
   return yieldArt(S, t, BEIN) / n;
 };
-const posStueckG = (S, a, p, o) => istWade(a, p) ? wadeKg(S, o && o.tier) * 1000 : num(a.stueckG);
+const posStueckG = (S, a, p, o) => istWade(a, p) ? wadeKg(S, o && o.tier) * 1000 : ganzZeileSonder(o, a.name) ? ((ganzStueckKg(S, o.tier, a.name, ganzZeileSonder(o, a.name).teil) || { kg: 0 }).kg * 1000) : num(a.stueckG);
 const gText = g => g >= 1000 ? fmtNum(g / 1000, 2) + ' kg' : fmtNum(g) + ' g';
 const paketKgArt = (S, name) => paketListe(S).filter(p => p.art === name).reduce((s, p) => s + num(p.anzahl) * paketG(S, p) / 1000, 0);
 const paketGewicht = S => paketListe(S).reduce((s, p) => s + num(p.anzahl) * paketG(S, p) / 1000, 0);
@@ -600,7 +606,9 @@ function formFehler(S, o) {
     if (m > 0 && an > 0 && g > 0 && Math.abs(an * g / 1000 - m) > 0.01)
       f.push(`${a.name}: ${fmtNum(an)} × ${fmtNum(g)} g = ${fmtNum(an * g / 1000, 3)} kg, eingetragen sind aber ${fmtNum(m, 3)} kg`);
     if (istWade(a, p) && !(an > 0)) f.push(`${a.name} am Stück (Wade): bitte die Anzahl Waden eintragen`);
-    if (!(m > 0) && !(g > 0) && an > 0 && !(posStueckG(S, a, p, o) > 0))
+    if (ganzZeileMoeglich(o, a.name) && !(m > 0) && !(g > 0) && an > 0 && !ganzZeileSonder(o, a.name) && !(o.nr && (S.bestellungen.find(x => x.nr === o.nr) || { pos: {} }).pos[a.name] && num(S.bestellungen.find(x => x.nr === o.nr).pos[a.name].anzahl) === an))
+      f.push(`${a.name}: ${fmtNum(an)} Stück – bitte g je Stück eintragen (Abschnitt) oder Haken „am Stück“ (ganzes Stück)`); // seit 3.7.28
+    else if (!(m > 0) && !(g > 0) && an > 0 && !(posStueckG(S, a, p, o) > 0))
       f.push(`${a.name}: ${fmtNum(an)} Stück, aber kein Stückgewicht in der Preisliste – bitte g je Stück oder Menge in kg eintragen`);
   }
   // Sonderwünsche müssen durch die Bestellung gedeckt sein (die Menge gehört auch rechts in die Bestellung)
@@ -2861,7 +2869,7 @@ function innereienZettel(S, tierName) {
     const lq = qty(S, o, 'Leber');
     const fehlt = {};
     for (const n of ORGANE) { const q = qty(S, o, n); if (!(q > 0)) continue; const a = Math.min(q, Math.max(0, pool[n])); pool[n] -= q; if (q - a > 0.001) fehlt[n] = q - a; }
-    return { nr: o.nr, nrT: nrText(o), name: o.name, fehlt, leber: lq || null, leberAls: lq > 0 ? (po ? po.text : fmtNum(lq, 3) + ' kg') : '',
+    return { nr: o.nr, nrT: nrText(o), name: o.name, fehlt, leber: lq || null, leberAls: lq > 0 ? (po ? po.text : fmtNum(lq, 3) + ' kg') + (o.pos.Leber && o.pos.Leber.amStueck && (art(S, 'Leber') || {}).amStueck ? ' – am Stück (nicht schneiden)' : '') : '', // seit 3.7.28
       nieren: qty(S, o, 'Nieren') || null, herz: qty(S, o, 'Herz') || null, zunge: qty(S, o, 'Zunge') || null, baeckle: qty(S, o, 'Bäckle') || null,
       vak: v.length ? v.join(' ') : 'nein', ok: !!o.innOk };
   });
@@ -3043,6 +3051,8 @@ function standPruefen(x) {
   if (!x.settings.notiz3716) { (x.bestellungen || []).forEach(o => { const n = String(o.notiz || '').trim(); if (n) { const p = String(o.packNotiz || '').trim(); o.packNotiz = p && p.includes(n) ? p : [p, n].filter(Boolean).join('\n'); } o.notiz = ''; }); x.settings.notiz3716 = true; }
   // seit 3.7.16 (Keep it simple): der alte, berechnete Kistenplan (vor 3.7) ist entfernt – noch vorhandene alte Kistenzeilen einmalig auf
   // „Kisten von Hand“ umstellen (wie früher der Knopf „Auf Kisten von Hand umstellen“; gewogene kg bleiben als Gewicht erhalten)
+  // seit 3.7.28 (Wunsch Nutzer 11.12.): Leber auch „am Stück“ (ganzes Stück zum selber Schneiden) – einmalig einschalten, in der Preisliste änderbar
+  if (!x.settings.leberAmStueck3728) { const l = (x.artikel || []).find(a => a.name === 'Leber'); if (l) l.amStueck = true; x.settings.leberAmStueck3728 = true; }
   if (!x.settings.kistenHand3716) { const alt = [...new Set((x.kisten || []).filter(k => !k.hand).map(k => k.tier))]; for (const n of alt) { try { handUmstellen(x, String(n).split(TOPF_SEP)[0]); } catch (e) { console.warn('Umstellen Kisten', n, e); } } x.packplaene = {}; x.settings.kistenHand3716 = true; }
   if (!x.settings.wert3713) { (x.bestellungen || []).forEach(o => { if (!has(o.endbetrag)) wertAktualisieren(x, o); }); x.settings.wert3713 = true; }
   if (!(altSchema >= 9)) {

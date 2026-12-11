@@ -140,9 +140,12 @@ textarea.feld { min-height: 70px; }
 #dialog .box { background: #fff; border-radius: 14px; max-width: 640px; width: 100%; max-height: 90vh; overflow: auto; padding: 20px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
 #dialog .box h2 { margin-top: 0; }
 #dialog .box .knopfleiste { justify-content: flex-end; margin-top: 16px; }
-#meldung { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(120px); background: #2c2a26; color: #fff; padding: 12px 20px; border-radius: 12px; z-index: 60; transition: transform .25s; max-width: 90vw; font-size: 16px; }
+#meldung { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(calc(100% + 40px)); background: #2c2a26; color: #fff; padding: 12px 20px; border-radius: 12px; z-index: 60; transition: transform .25s; max-width: 90vw; font-size: 16px; }
 #meldung.auf { transform: translateX(-50%) translateY(0); }
 #meldung.rot { background: var(--rot); }
+#meldung.mitknopf { display: flex; align-items: center; gap: 18px; font-size: 19px; padding: 14px 18px 14px 22px; }
+#meldung .lagergross { font-size: 30px; font-weight: 700; margin-top: 4px; }
+#meldung .btn { font-size: 20px; padding: 12px 20px; background: #fff; color: #2c2a26; }
 
 /* Dokumente (Anzeige) */
 .doc { background: #fff; border: 1px solid var(--linie); border-radius: var(--r); padding: 18px 20px; max-width: 980px; }

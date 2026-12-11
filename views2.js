@@ -1616,5 +1616,14 @@ async function abholDialog(o) {
     <p>Wert für die Kasse (Richtwert): ${wert}</p>${o.packNotiz ? `<div class="packnotiz"><span class="klein">Notiz</span><div>${esc(o.packNotiz).replace(/\n/g, '<br>')}</div></div>` : ''}<p>Ist schon bezahlt?</p>`,
     [{ k: 'x', t: 'Abbrechen' }, { k: 'offen', t: 'Bezahlung offen', cls: 'rot' }, { k: 'ok', t: 'Bezahlt ✓', cls: 'haupt' }]);
   if (k !== 'ok' && k !== 'offen') return false;
-  statusSetzen(S, o, 'abgeholt', k === 'offen'); return true;
+  const vorher = JSON.parse(JSON.stringify(o)); // 3.7.27: für „Rückgängig“
+  statusSetzen(S, o, 'abgeholt', k === 'offen');
+  const lager = lagerText(o);
+  meldungRueckgaengig(`Nr. ${esc(nrText(o))} abgeholt${o.zahlungOffen ? ' – Bezahlung offen' : ''}${lager ? `<div class="lagergross">${esc(lager)}</div>` : ''}`, () => {
+    for (const key of Object.keys(o)) delete o[key];
+    Object.assign(o, vorher);
+    speichern(); render();
+    meldung(`Nr. ${nrText(o)} wieder gepackt${lager ? ' – ' + lager : ''}.`);
+  });
+  return true;
 }
