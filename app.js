@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.20';
+const APP_VERSION = '3.7.22';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -363,7 +363,7 @@ function viewBestellung(nr, q, vorlage) {
     const eh = einheitForm(a);
     const kgArt = eh === 'kg';
     return `<tr data-i="${i}">
-      <td class="name">${esc(a.name)}</td>
+      <td class="name">${esc(a.name)}${teilAuswahl(S, a.name).length ? teilZeileHtml(o, a.name) : ''}</td>
       <td style="width:76px">${kgArt ? `<input class="feld zahl" inputmode="numeric" data-in="pos" data-f="anzahl" value="${has(p.anzahl) ? fmtIn(p.anzahl, 3) : ''}" placeholder="Anz.">` : ''}</td>
       <td style="width:86px">${kgArt ? `<input class="feld zahl" inputmode="numeric" data-in="pos" data-f="g" value="${has(p.g) ? fmtIn(p.g, 0) : ''}" placeholder="g">` : ''}</td>
       <td style="width:96px"><input class="feld zahl" inputmode="decimal" data-in="pos" data-f="menge" value="${has(p.menge) ? fmtIn(p.menge, 3) : ''}" placeholder="${eh === 'kg' ? 'kg' : eh}"></td>
@@ -548,24 +548,33 @@ function viewBestellung(nr, q, vorlage) {
       if (['menge', 'anzahl', 'g'].includes(f) && p.pack) { delete p.pack; if (feldEl('pack')) { feldEl('pack').value = ''; feldEl('pack').classList.remove('fehlerfeld'); } }
     }
     if (!has(p.menge) && !has(p.anzahl) && !has(p.g) && !p.pack && !p.amStueck && istVak(p) === vakStandard(a.name)) delete o.pos[a.name];
+    if (zeilenSonderSync(o, a.name)) $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join('');
     ui.formDirty = true; aktualisieren();
   };
   ui.acts.step = el => {
     const f = el.dataset.f; o[f] = Math.max(0, num(o[f]) + num(el.dataset.d));
     $(`[data-in=kopf][data-f=${f}]`).value = o[f] || ''; ui.formDirty = true; aktualisieren();
   };
+  // Teilstück direkt in der Artikelzeile (seit 3.7.21, Wunsch Patrick): legt den Sonderwunsch selbst an bzw. ändert ihn
+  ui.ins.teilzeile = el => {
+    const a = S.artikel[+el.closest('tr').dataset.i], L = o.sonder.filter(x => x.art === a.name);
+    let s = L[0];
+    if (!el.value) { if (s) { s.teil = ''; if (s.zeile && !String(s.wunsch || '').trim()) o.sonder.splice(o.sonder.indexOf(s), 1); } }
+    else { if (!s) { s = { art: a.name, menge: null, wunsch: '', zeile: true }; o.sonder.push(s); } s.teil = el.value; if (s.zeile) zeileMenge(o, s); }
+    $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join('');
+    ui.formDirty = true; aktualisieren();
+  };
   ui.acts.packZeigen = el => { ui.packZeigen = true; $('.art-tab').classList.remove('ohnepack'); el.remove(); };
-  ui.acts.sonderNeu = () => { o.sonder.push({ art: '', menge: null, wunsch: '' }); $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); ui.formDirty = true; };
-  ui.acts.sonderWeg = async el => { const s0 = o.sonder[+el.dataset.i]; if (s0 && s0.art && !(await frage('Sonderwunsch entfernen', `Sonderwunsch <b>${esc(s0.art)}</b>${s0.wunsch ? ' – ' + esc(s0.wunsch) : ''} aus der Bestellung nehmen?`, 'Entfernen', 'Abbrechen', 'rot'))) return; o.sonder.splice(+el.dataset.i, 1); $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); ui.formDirty = true; aktualisieren(); };
+  ui.acts.sonderNeu = () => { o.sonder.push({ art: '', menge: null, wunsch: '' }); $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); teilZeilenAuffrischen(o); ui.formDirty = true; };
+  ui.acts.sonderWeg = async el => { const s0 = o.sonder[+el.dataset.i]; if (s0 && s0.art && !(await frage('Sonderwunsch entfernen', `Sonderwunsch <b>${esc(s0.art)}</b>${s0.wunsch ? ' – ' + esc(s0.wunsch) : ''} aus der Bestellung nehmen?`, 'Entfernen', 'Abbrechen', 'rot'))) return; o.sonder.splice(+el.dataset.i, 1); $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join(''); teilZeilenAuffrischen(o); ui.formDirty = true; aktualisieren(); };
   ui.ins.sonder = el => {
     const i = +el.closest('[data-si]').dataset.si, s = o.sonder[i], f = el.dataset.f;
     // gespeicherte Sonderwünsche: angezeigte Menge übernehmen, sonst ginge sie beim Ändern von Text/Artikel verloren
     if (s.eingabe === undefined) s.eingabe = ($('[data-f=menge]', el.closest('[data-si]')) || {}).value || '';
     let neuZeichnen = false;
-    if (f === 'art') { s.art = el.value; if (!ganzArt(S, s.art)) { if (s.ganz) s.eingabe = ''; s.ganz = 0; } if (!teilAuswahl(S, s.art).includes(s.teil)) s.teil = ''; if (s.art !== HACK) s.sorte = ''; neuZeichnen = true; }
-    else if (f === 'ganz') { s.ganz = el.checked ? Math.max(1, Math.round(num(s.ganz))) : 0; s.eingabe = s.ganz ? String(s.ganz) : ''; neuZeichnen = true; }
-    else if (f === 'menge') { s.eingabe = el.value; if (s.ganz) s.ganz = Math.max(0, Math.round(num(el.value))); }
-    else if (f === 'metzger') { if (el.checked) delete s.metzger; else s.metzger = false; }
+    if (f === 'art') { s.art = el.value; s.zeile = false; if (!ganzArt(S, s.art)) { if (s.ganz) s.eingabe = ''; s.ganz = 0; } if (!teilAuswahl(S, s.art).includes(s.teil)) s.teil = ''; if (s.art !== HACK) s.sorte = ''; neuZeichnen = true; }
+    else if (f === 'ganz') { s.zeile = false; s.ganz = el.checked ? Math.max(1, Math.round(num(s.ganz))) : 0; s.eingabe = s.ganz ? String(s.ganz) : ''; neuZeichnen = true; }
+    else if (f === 'menge') { s.eingabe = el.value; s.zeile = false; if (s.ganz) s.ganz = Math.max(0, Math.round(num(el.value))); }
     else { s[f] = el.value; if (f === 'teil' && s.ganz) neuZeichnen = true; }
     s.menge = sonderMengeIntern(s);
     // ganzes Stück: steht rechts noch nichts, die geschätzte Menge dort eintragen
@@ -574,6 +583,7 @@ function viewBestellung(nr, q, vorlage) {
       const inp = $(`tr[data-i="${S.artikel.findIndex(a => a.name === s.art)}"] [data-f=menge]`); if (inp) inp.value = fmtIn(p.menge, 3);
     }
     if (neuZeichnen) $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join('');
+    if (f === 'teil' || f === 'art' || f === 'ganz') teilZeilenAuffrischen(o);
     ui.formDirty = true; aktualisieren();
   };
   ui.acts.uebernehmen = () => {
@@ -618,6 +628,24 @@ function viewBestellung(nr, q, vorlage) {
   ui.acts.teilen = () => { if (ui.formDirty) return meldung('Bitte die Änderungen zuerst speichern, dann teilen.', true); teilenDialog(nr); };
   aktualisieren(); clearTimeout(ui.formTimer); tierUndCheck(); // beim Öffnen sofort vollständig
 }
+// Teilstück-Auswahl in der Artikelzeile (seit 3.7.21): zeigt das Teilstück des einzigen Sonderwunschs dieses Artikels;
+// bei mehreren Sonderwünschen nur Hinweis (dann unten bei den Sonderwünschen ändern)
+function teilZeileHtml(o, artName) {
+  const L = (o.sonder || []).filter(x => x.art === artName);
+  if (L.length > 1) return `<div class="klein teilzeile">Teilstück: siehe Sonderwünsche</div>`;
+  const cur = L[0] ? L[0].teil || '' : '';
+  return `<select class="feld klein teilzeile" data-in="teilzeile">${opt('', 'Teilstück egal', !cur)}${teilAuswahl(S, artName).map(n => opt(n, n, n === cur)).join('')}</select>`;
+}
+function teilZeilenAuffrischen(o) {
+  $$('.art-tab tbody tr').forEach(tr => { const a = S.artikel[+tr.dataset.i], td = $('td.name', tr); if (a && td && teilAuswahl(S, a.name).length) td.innerHTML = esc(a.name) + teilZeileHtml(o, a.name); });
+}
+// automatisch angelegter Sonderwunsch (s.zeile) bekommt immer die ganze bestellte Menge
+function zeileMenge(o, s) { const q = qty(S, o, s.art); s.eingabe = q > 0 ? fmtIn(q * 1000, 0) : ''; s.menge = sonderMengeIntern(s); }
+function zeilenSonderSync(o, artName) {
+  const L = (o.sonder || []).filter(x => x.art === artName);
+  if (L.length !== 1 || !L[0].zeile) return false;
+  const vor = L[0].menge; zeileMenge(o, L[0]); return vor !== L[0].menge;
+}
 function letzteBestellungVon(name) {
   return S.bestellungen.filter(x => sameText(x.name, name)).sort((a, b) => b.nr - a.nr)[0] || null;
 }
@@ -658,8 +686,7 @@ function sonderZeile(s, i) {
     ${num(s.ganz) > 0 ? `<div class="klein" style="margin:-2px 0 6px;color:#777">${(() => { const g = ganzStueckKg(S, (ui.o || {}).tier, s.art, s.teil); return g ? `ganzes Stück je ca. ${fmtNum(g.kg, 1)} kg (mind. ${fmtNum(g.min, 1)} kg) – rechts die Menge passend eintragen` : 'bitte das Teilstück wählen'; })()}</div>` : ''}` : ''}
     <div class="zeile" style="flex-wrap:nowrap">
     <select class="feld sonder-sorte" style="width:250px;${s.art === HACK ? '' : 'display:none'}" data-in="sonder" data-f="sorte" title="fettig: zählt zur Hälfte als Siedfleisch · mager: zählt als Bugstück">${opt('', 'Hack normal', !s.sorte)}${opt('fettig', 'besonders fettig (½ Siedfleisch)', s.sorte === 'fettig')}${opt('mager', 'besonders mager (Bugstück)', s.sorte === 'mager')}</select>
-    <input class="feld" style="flex:1" data-in="sonder" data-f="wunsch" value="${esc(s.wunsch || '')}" placeholder="Wunsch / Vorgabe"></div>
-    <label class="zeile" style="gap:8px;align-items:center;margin-top:6px"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-in="sonder" data-f="metzger"${s.metzger === false ? '' : ' checked'}> <b>auf die Metzgerliste</b> <span class="klein">– ohne Haken: mache ich selbst (kommt aus der normalen Kiste, Hinweis beim Kommissionieren)</span></label></div>`;
+    <input class="feld" style="flex:1" data-in="sonder" data-f="wunsch" value="${esc(s.wunsch || '')}" placeholder="Wunsch / Vorgabe"></div></div>`;
 }
 async function bestellungSpeichern(o) {
   o.name = String(o.name || '').trim();
@@ -671,7 +698,8 @@ async function bestellungSpeichern(o) {
   const alt0 = o.nr ? S.bestellungen.find(x => x.nr === o.nr) : null;
   if (alt0 && (alt0.status || 'offen') !== 'offen' && (o.status || 'offen') === 'offen' && !(await frage('Status zurücksetzen', `Nr. ${nrText(o)} war <b>${esc(alt0.status)}</b> und wird wieder <b>offen</b>.<br><span class="klein">Lagerplatz${alt0.status === 'abgeholt' ? ', Abholdatum und „Bezahlung offen“' : ''} werden dabei gelöscht.</span>`, 'Auf offen setzen', 'Abbrechen', 'rot'))) return;
   // aufräumen
-  o.sonder = (o.sonder || []).filter(s => s.art).map(s => ({ art: s.art, menge: has(s.menge) ? s.menge : null, wunsch: (s.wunsch || '').trim(), ...(s.art === HACK && (s.sorte === 'fettig' || s.sorte === 'mager') ? { sorte: s.sorte } : {}), ...(s.teil && teilAuswahl(S, s.art).length ? { teil: s.teil } : {}), ...(num(s.ganz) > 0 && ganzArt(S, s.art) ? { ganz: Math.round(num(s.ganz)) } : {}), ...(s.metzger === false ? { metzger: false } : {}) }));
+  for (const n of [BRATEN, SIED]) zeilenSonderSync(o, n);
+  o.sonder = (o.sonder || []).filter(s => s.art).map(s => ({ ...(s.zeile ? { zeile: true } : {}), art: s.art, menge: has(s.menge) ? s.menge : null, wunsch: (s.wunsch || '').trim(), ...(s.art === HACK && (s.sorte === 'fettig' || s.sorte === 'mager') ? { sorte: s.sorte } : {}), ...(s.teil && teilAuswahl(S, s.art).length ? { teil: s.teil } : {}), ...(num(s.ganz) > 0 && ganzArt(S, s.art) ? { ganz: Math.round(num(s.ganz)) } : {}) })); // seit 3.7.22: kein Haken „auf die Metzgerliste“ mehr – alle Sonderwünsche macht der Hof selbst
   for (const [k, p] of Object.entries(o.pos)) {
     const a = art(S, k);
     if (!a) { delete o.pos[k]; continue; }

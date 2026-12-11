@@ -96,6 +96,7 @@ textarea.feld { min-height: 70px; }
 .art-tab td { padding: 4px 4px; }
 .art-tab .feld { min-height: 44px; padding: 6px 8px; font-size: 17px; }
 .art-tab td.name { font-weight: 600; padding-left: 8px; }
+.art-tab .teilzeile { display: block; width: 100%; margin-top: 4px; min-height: 40px; font-size: 15px; font-weight: 400; }
 .art-tab td.einh { color: var(--grau); font-size: 14px; width: 56px; line-height: 1.15; }
 .art-tab tr.hat td.name { color: var(--gruen-d); }
 .summenleiste { position: sticky; bottom: 0; background: #fff; border-top: 2px solid var(--gruen); padding: 10px 14px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; z-index: 5; margin: 0 -16px -14px; border-radius: 0 0 var(--r) var(--r); }

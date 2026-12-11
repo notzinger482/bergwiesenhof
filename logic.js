@@ -317,7 +317,7 @@ function sonderOf(S, o) {
       let w = istWade(a, p) ? 'Wade am Stück' : 'am Stück';
       if (istWade(a, p)) { if (num(p.anzahl) > 0) w = `${fmtNum(p.anzahl)} ${num(p.anzahl) > 1 ? 'Waden' : 'Wade'} am Stück`; }
       else if (num(p.anzahl) > 0) w += ` (${fmtNum(p.anzahl)} Stück${num(p.g) > 0 ? ' à ' + fmtNum(p.g) + ' g' : ''})`;
-      out.push({ art: a.name, menge: q > 0 ? q : null, wunsch: w, auto: true, metzger: true }); // „am Stück“ immer auf die Metzgerliste
+      out.push({ art: a.name, menge: q > 0 ? q : null, wunsch: w, auto: true, metzger: false }); // seit 3.7.22 (Nutzer 11.12.): alles kommt am Stück, der Hof schneidet selbst
     }
   }
   for (const s of (o.sonder || [])) if (s && s.art) {
@@ -336,7 +336,7 @@ function sonderOf(S, o) {
       }
     }
     const teilTxt = nG ? (s.art === BRATEN ? `${nG === 1 ? '1 ganzes Stück' : nG + '× ganzes Stück'} ${teil}` : `${nG === 1 ? '1 ganzes' : nG + '× ganzes'} ${s.art}`) : teil ? 'aus ' + teil : '';
-    out.push({ art: s.art, menge, ca, soll, teil, ganz: nG, frei: s.wunsch || '', teilTxt, sorte: s.art === HACK && HACK_SORTEN[s.sorte] ? s.sorte : '', metzger: s.metzger !== false,
+    out.push({ art: s.art, menge, ca, soll, teil, ganz: nG, frei: s.wunsch || '', teilTxt, sorte: s.art === HACK && HACK_SORTEN[s.sorte] ? s.sorte : '', metzger: false, // seit 3.7.22 (Wunsch Nutzer 11.12.): Sonderwünsche gehen nicht mehr an den Metzger, der Hof macht sie selbst
       wunsch: [s.art === HACK && HACK_SORTEN[s.sorte] ? HACK_SORTEN[s.sorte] : '', teilTxt, s.wunsch || ''].filter(Boolean).join(' – ') });
   }
   return out;
@@ -1792,7 +1792,13 @@ function metzgerauftrag(S, tierName, hackKisteKg) {
   const ausKiste = name => ords.reduce((s, o) => s + Math.max(0, qty(S, o, name) - specSum(S, o, name)), 0) + pak * paketKgArt(S, name);
   hack.bestelltKiste = ausKiste(HACK); gul.bestelltKiste = ausKiste(GULASCH);
   gul.mitSonder = ords.some(o => specSum(S, o, GULASCH) > 0.001);
-  return { tier: t, anzahl: ords.length, pakete: pak, hack, gulasch: gul, separat, mitPlan, waden, ochs, wadeBraten: num(braten.ausWade), usRouladen: usRouladen(S, t), usZuRouladen: num(braten.zuRouladen), bugMager: num(braten.bugMager), fettSied: num(hack.fettSied), siedInsHack: num(hack.ausSied) };
+  // Rouladen-Anzahl (seit 3.7.22, Wunsch Nutzer 11.12.): Stück wie bestellt, nach kg bestellte über das Stückgewicht, dazu die Pakete
+  const ra = art(S, ROUL), rG = ra && num(ra.stueckG) > 0 ? num(ra.stueckG) : 200;
+  const roulKg = ords.reduce((s0, o) => s0 + qty(S, o, ROUL), 0) + pak * paketKgArt(S, ROUL);
+  const roulStk = ords.reduce((s0, o) => { const p = o.pos && o.pos[ROUL]; if (!p) return s0; return s0 + (num(p.anzahl) > 0 ? num(p.anzahl) : Math.ceil(qty(S, o, ROUL) * 1000 / rG - 0.01)); }, 0)
+    + pak * paketListe(S).filter(x => x.art === ROUL).reduce((s0, x) => s0 + num(x.anzahl), 0);
+  const rouladen = { stk: roulStk, kg: roulKg };
+  return { tier: t, anzahl: ords.length, pakete: pak, hack, gulasch: gul, separat, rouladen, mitPlan, waden, ochs, wadeBraten: num(braten.ausWade), usRouladen: usRouladen(S, t), usZuRouladen: num(braten.zuRouladen), bugMager: num(braten.bugMager), fettSied: num(hack.fettSied), siedInsHack: num(hack.ausSied) };
 }
 
 // ---------- Packplan (Makro PackplanFuer) ----------

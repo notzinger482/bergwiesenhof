@@ -340,28 +340,13 @@ function docMenge(mp) {
 }
 function docMetzger(ma) {
   const t = ma.tier;
-  // feste Hinweise oben (seit 3.5.2, Wunsch Nutzer 25.11.)
-  // seit 3.7.18 (Wunsch Nutzer): Haken „Unterschale auch zu Rouladen“ – nur so viel, wie den Rouladen fehlt
-  const bl = [{ type: 'text', bold: true, text: 'Oberschale komplett in Rouladen.' + (ma.usZuRouladen > 0.05 ? ` Reicht nicht: zusätzlich ca. ${fmtNum(ma.usZuRouladen, 1)} kg aus der Unterschale zu Rouladen schneiden.` : '') },
-    { type: 'text', bold: true, text: 'Bratenstücke parieren, aber nicht küchenfertig schneiden (außer Sonderwünsche unten).' },
-    { type: 'h', text: 'Gesamtmengen' },
-    // seit 3.7.8 (Wunsch Nutzer): nur noch die bestellte Menge ohne Sonderwünsche – erwartete/theoretische Menge entfällt
-    { type: 'kv', rows: [['Hackfleisch', `${fmtNum(ma.hack.bestelltKiste, 1)} kg`, 'bestellt (ohne Sonderwünsche)'], ['Gulasch', `${fmtNum(ma.gulasch.bestelltKiste, 1)} kg`, 'bestellt (ohne Sonderwünsche)']]
-      .concat(ma.waden > 0 ? [['Waden am Stück', `${fmtNum(ma.waden)} Stück`, 'nicht zu Beinscheiben schneiden – Nr. siehe unten']] : [])
-      .concat(ma.ochs.ganz > 0 ? [['Ochsenschwanz', `${fmtNum(ma.ochs.ganz)} Stück ganz lassen`, `kommt zu den Beinscheiben in die Kiste – ${ma.ochs.ganzListe.map(x => 'Nr. ' + (x.nrT || x.nr)).join(', ')}`]] : [])
-      .concat(ma.ochs.bestellt > ma.ochs.vorhanden ? [['Ochsenschwanz', `ACHTUNG: ${fmtNum(ma.ochs.bestellt)} Stück bestellt`, `aber nur ca. ${fmtNum(ma.ochs.vorhanden)}${t.glieder ? ' bei ' + t.name : ' je Tier'}`]] : []) }];
-  if (ma.gulasch.insHack > 0.05) bl.push({ type: 'text', text: `Kein Gulasch bestellt: ca. ${fmtNum(ma.gulasch.insHack, 0)} kg Kamm/Hals ins Hackfleisch.` });
-  if (num(ma.wadeBraten) > 0.05) bl.push({ type: 'text', text: `Braten aus der Wade: ca. ${fmtNum(ma.wadeBraten, 1)} kg Wade (Hesse) ausbeinen – geht von den Beinscheiben ab (Nr. siehe Sonderfälle).` });
-  if (num(ma.gulasch.ausBraten) > 0.05) bl.push({ type: 'text', text: `Gulasch reicht nicht: ca. ${fmtNum(ma.gulasch.ausBraten, 0)} kg aus Braten (${(ma.gulasch.ausBratenTeile || []).join(', ')}) zu Gulasch schneiden.` });
-  if (ma.siedInsHack > 0.05) bl.push({ type: 'text', text: `Siedfleisch: ca. ${fmtNum(ma.siedInsHack, 0)} kg ins Hackfleisch (Hack reicht sonst nicht).` });
-  // seit 3.7.8 (Wunsch Nutzer): fester Text „Hesse wie immer als Beinscheiben …“ entfällt – Wade (Hesse) ist jetzt als Bratenstück wählbar
-  bl.push(    { type: 'h', text: 'Sonderfälle – separat vorbereiten, bitte mit der Bestell-Nr. beschriften' + (ma.mitPlan ? ' und in die angegebene Kiste legen' : '') },
-    // seit 3.7 (Kisten von Hand): Spalte „Kiste“ nur, wenn Sonderfälle schon einer Kiste zugeordnet sind – vorher weiß das keiner
-    ma.mitPlan ? { type: 'table', head: ['Nr.', 'Artikel', 'Menge', 'Hinweis', 'Kiste'], widths: [1.2, 3.4, 1.8, 5.2, 1.2], align: ['r', '', 'r', '', 'r'],
-      rows: ma.separat.map(s => [s.nrT || s.nr, s.art, s.menge, s.hinweis, s.kiste ? String(s.kiste) : istOrgan(s.art) ? 'Innereien' : '–']), leer: '– keine –' }
-      : { type: 'table', head: ['Nr.', 'Artikel', 'Menge', 'Hinweis'], widths: [1.2, 3.4, 1.8, 6.4], align: ['r', '', 'r', ''],
-      rows: ma.separat.map(s => [s.nrT || s.nr, s.art, s.menge, s.hinweis]), leer: '– keine –' });
-  if (t.glieder) bl.unshift({ type: 'text', bold: true, text: `Gemeinsame Abholung: ${t.name} (zusammen ca. ${fmtNum(t.sg)} kg Schlachtgewicht) – Mengen für alle Tiere zusammen, die Stücke müssen nicht nach Tieren getrennt werden.` });
+  // seit 3.7.22 (Wunsch Nutzer 11.12.): nur noch Hack, Gulasch, Rouladen und ganze Ochsenschwänze – alles andere kommt am Stück und wird zu Hause zugeschnitten
+  const rows = [['Hackfleisch', `${fmtNum(ma.hack.bestelltKiste, 1)} kg`], ['Gulasch', `${fmtNum(ma.gulasch.bestelltKiste, 1)} kg`],
+    ['Rouladen', `${fmtNum(ma.rouladen.stk)} Stück`, `ca. ${fmtNum(ma.rouladen.kg, 1)} kg`]];
+  if (ma.ochs.ganz > 0) rows.push(['Ochsenschwanz', `${fmtNum(ma.ochs.ganz)} Stück ganz lassen`, ma.ochs.ganzListe.map(x => 'Nr. ' + (x.nrT || x.nr)).join(', ')]);
+  const bl = [{ type: 'kv', rows }];
+  if (ma.usRouladen) bl.push({ type: 'text', bold: true, text: 'Reicht die Oberschale nicht: Unterschale zu Rouladen schneiden.' });
+  if (t.glieder) bl.unshift({ type: 'text', bold: true, text: `Gemeinsame Abholung: ${t.name} – Mengen für alle Tiere zusammen.` });
   return { title: `Auftrag Metzger – ${t.name}`, sub: [abholTxt(t)], blocks: bl, footer: fussZeile() };
 }
 function docKisten(tn, calc, tG) {
@@ -600,7 +585,7 @@ function tabMetzger(tn, ziel, zeige) {
   else zeige(docMetzger(metzgerauftrag(S, tn)));
   // seit 3.7.18: Haken Unterschale zu Rouladen (bei Überbelegung der Rouladen)
   const usAn = usRouladen(S, topfTier(S, tn));
-  ziel.insertAdjacentHTML('afterbegin', `<div class="karte" style="margin-bottom:12px"><label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="usroul"${usAn ? ' checked' : ''}> <b>Rouladen überbelegt: Unterschale auch zu Rouladen schneiden</b></label></div>`);
+  ziel.insertAdjacentHTML('afterbegin', `<div class="karte" style="margin-bottom:12px"><label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="usroul"${usAn ? ' checked' : ''}> <b>Im Zweifel Unterschale zu Rouladen schneiden</b> <span class="klein">(steht dann auf dem Auftrag)</span></label></div>`);
   ui.acts.usroul = el => { usRouladenSetzen(S, tn, el.checked); speichern(); render(); };
   sonderWiegenKarte(tn, ziel);
 }
