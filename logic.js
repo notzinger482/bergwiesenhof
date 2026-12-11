@@ -2235,6 +2235,15 @@ function handZuteilungRoh(S, tierName) {
       }
     }
   }
+  // seit 3.7.23 (Hinweis Nutzer 11.12.): was beim Kommissionieren wirklich gewogen/gezählt wurde, zählt für den Rest in der Kiste
+  // (z. B. 2,5 kg statt bestellter 1,95 kg). Die Zuteilung und das Soll auf der Pickliste bleiben, wie bestellt.
+  for (const o of ords) for (const [key, e] of Object.entries(o.komm || {})) {
+    if (!e || !/^\d+\|/.test(key)) continue;
+    const L = ((proNr[o.nr] || {})[e.art] || []).find(x => x.k.nr === +key.split('|')[0]); if (!L) continue;
+    const id = L.zeilen[0].id; if (!proZeile[id]) continue;
+    if (has(e.kg) && num(e.kg) > 0) proZeile[id].kg += num(e.kg) - L.kg;
+    if (handStueckweise(S, e.art) && has(e.stk) && num(e.stk) > 0) proZeile[id].stk += num(e.stk) - L.stk;
+  }
   return { proNr, proZeile, fehlt, ueber };
 }
 // Summen je Artikel für die Übersicht „Kisten füllen“: eingetragen vs. gebraucht
@@ -2274,7 +2283,7 @@ function kistenCalcHand(S, tierName, rows, ords) {
   const z = handZuteilung(S, tierName);
   return rows.map(k => {
     const a = art(S, k.art), sk = k.art === SONDERKISTE, u = z.proZeile[k.id] || { kg: 0, stk: 0 }, stw = handStueckweise(S, k.art);
-    const ohneMenge = !sk && !(num(k.menge) > 0) && !(num(k.kgIst) > 0 && !stw);
+    const ohneMenge = !sk && !(num(k.menge) > 0) && !(num(k.kgIst) > 0); // 3.7.23: gewogen = Menge bekannt (auch Stückartikel)
     const rest = sk || k.leer ? 0 : ohneMenge ? null : Math.max(0, num(k.kg) - u.kg);
     const restStk = stw && !sk && !k.leer && !ohneMenge ? Math.max(0, num(k.menge) - u.stk) : null;
     const sonderInhalt = sk ? ords.flatMap(o => sonderMetzger(S, o).filter(s => num(s.menge) > 0 && !istOrgan(s.art) && (k.sonder || []).includes(o.nr + '|' + s.art)).map(s => `Nr. ${nrText(o)}: ${s.art} ${fmtNum(s.menge, 3)} ${(art(S, s.art) || {}).einheit || 'kg'}${s.wunsch ? ' ' + s.wunsch : ''}`)).join(' · ') : '';
@@ -2373,7 +2382,9 @@ function kommReihenfolge(S, tierName, vorzug) {
   // Kisten mit Ware „beim Abholen dazu“ bleiben im Auto, bis abgeholt ist
   const fuerAbholen = new Set();
   for (const o of ctx.ordsAlle) if (beimAbholenDazu(o)) for (const k of spaeterOffen(o)) { const n = +k.split('|')[0]; if (n > 0) fuerAbholen.add(n); }
-  const wirdLeer = nr => !fuerAbholen.has(nr) && calc.filter(c => c.k.nr === nr).every(c => c.k.art === SONDERKISTE || c.k.leer || (c.rest !== null && c.rest < 0.05 && (c.restStk === null || c.restStk < 0.5)));
+  const wirdLeer = nr => !fuerAbholen.has(nr) && calc.filter(c => c.k.nr === nr).every(c => c.k.art === SONDERKISTE || c.k.leer || (num(c.k.kgIst) > 0 ? c.rest !== null && c.rest < 0.2 : c.restStk !== null ? c.restStk < 0.5 : c.rest !== null && c.rest < 0.05));
+  // seit 3.7.23 (Wunsch Nutzer 11.12.): Kiste beim Metzger gewogen → sauber in kg: Kistengewicht minus gewogene Mengen, unter 0,2 kg = leer.
+  // Ohne Kistengewicht wie bisher (Stückartikel nach Stück, sonst kg).
   const imAuto = new Set([...lage.keys()].filter(nr => !nurHack(nr) && !(wirdLeer(nr) && !(offenVon.get(nr) > 0))));
   const draussen = [...lage.keys()].filter(nr => !imAuto.has(nr)); // Hack-Kisten und wirklich leere: stehen nicht mehr im Auto
   const sperr = S.auto.map((f, i) => autoSperrFelder(S, i));
@@ -2435,27 +2446,38 @@ function kommReihenfolge(S, tierName, vorzug) {
     return out;
   };
   const nrSort = o => (o.teilVon || o.nr) + (o.teilVon ? (o.teilNr || 2) / 1000 : 0);
-  const liste = [];
-  const tisch = offen.filter(o => !braucht.get(o.nr).size).sort((a, b) => nrSort(a) - nrSort(b));
-  tisch.forEach(o => liste.push({ o, kisten: [], umstellen: [], nurTisch: true }));
-  let rest = offen.filter(o => braucht.get(o.nr).size);
+  // ohne Kisten (seit 3.7.23, Wunsch Nutzer 11.12.): erst reine Hackbestellungen, dann reine Innereien, dann Hack + Innereien
+  const tischGruppe = o => { const h = qty(S, o, HACK) > 0, i = ORGANE.some(n => qty(S, o, n) > 0); return h && !i ? 0 : i && !h ? 1 : 2; };
+  const tisch = offen.filter(o => !braucht.get(o.nr).size).sort((a, b) => tischGruppe(a) - tischGruppe(b) || nrSort(a) - nrSort(b));
+  const mitKiste = offen.filter(o => braucht.get(o.nr).size);
+  const stapel0 = stapel.map(a => a.slice()), imAuto0 = new Set(imAuto), offenVon0 = new Map(offenVon);
+  const zurueck = () => { stapel.forEach((a, i) => { a.length = 0; a.push(...stapel0[i]); }); lageNeu(); imAuto.clear(); imAuto0.forEach(n => imAuto.add(n)); offenVon.clear(); offenVon0.forEach((v, k) => offenVon.set(k, v)); };
+  const schritt = o => { const ziel = braucht.get(o.nr), weg = umstellenFuer(ziel); const uz = weg.size ? umstellenPlanen(ziel, weg) : [];
+    for (const nr of ziel) { offenVon.set(nr, offenVon.get(nr) - 1); if (!(offenVon.get(nr) > 0) && wirdLeer(nr)) imAuto.delete(nr); }
+    return { o, kisten: [...ziel].sort((a, b) => a - b), umstellen: [...weg].sort((a, b) => a - b), umstellenZiel: uz, nurTisch: false, kosten: weg.size + uz.filter(u => !u.feld).length }; };
+  // immer die Bestellung mit den wenigsten Kistenbewegungen
+  let folge = [], rest = mitKiste.slice();
+  zurueck();
+  // zuletzt gepackte Bestellung: deren Kisten sind gerade offen (bei Gleichstand dort weitermachen)
+  const zuletzt = ctx.ordsAlle.filter(o => (o.status || 'offen') !== 'offen' && o.gepacktAm && braucht.get(o.nr) === undefined).sort((a, b) => String(b.gepacktAm).localeCompare(String(a.gepacktAm)))[0];
+  let letzte = null;
+  if (zuletzt && !zuletzt.ohneKisten) { letzte = new Set(); for (const xs of Object.values(z.proNr[zuletzt.nr] || {})) for (const x of xs) letzte.add(x.k.nr); }
   while (rest.length) {
     let best = null;
-    const vz = vorzug && liste.length === tisch.length ? rest.find(o => o.nr === vorzug) : null;
+    const vz = vorzug && !folge.length ? rest.find(o => o.nr === vorzug) : null;
     for (const o of vz ? [vz] : rest) {
       const ziel = braucht.get(o.nr), weg = umstellenFuer(ziel);
       const frei = [...ziel].filter(nr => offenVon.get(nr) === 1).length;
       const vorne = Math.min(...[...ziel].map(nr => lage.has(nr) ? ordW(lage.get(nr).i) : 99999));
-      const w = [weg.size, -frei, vorne, nrSort(o)];
+      const gleich = letzte ? -[...ziel].filter(n => letzte.has(n)).length : 0; // seit 3.7.23: bei Gleichstand bei den offenen Kisten bleiben
+      const w = [weg.size, gleich, -frei, vorne, nrSort(o)];
       const d = best ? w.findIndex((x, i) => x !== best.w[i]) : -1;
-      if (!best || (d >= 0 && w[d] < best.w[d])) best = { o, w, weg };
+      if (!best || (d >= 0 && w[d] < best.w[d])) best = { o, w };
     }
-    const ziel = braucht.get(best.o.nr);
-    const umstellenZiel = best.weg.size ? umstellenPlanen(ziel, best.weg) : [];
-    liste.push({ o: best.o, kisten: [...ziel].sort((a, b) => a - b), umstellen: [...best.weg].sort((a, b) => a - b), umstellenZiel, nurTisch: false });
-    for (const nr of ziel) { offenVon.set(nr, offenVon.get(nr) - 1); if (!(offenVon.get(nr) > 0) && wirdLeer(nr)) imAuto.delete(nr); }
-    rest = rest.filter(o => o !== best.o);
+    folge.push(best.o); letzte = braucht.get(best.o.nr); schritt(best.o); rest = rest.filter(o => o !== best.o);
   }
+  zurueck();
+  const liste = tisch.map(o => ({ o, kisten: [], umstellen: [], nurTisch: true })).concat(folge.map(schritt));
   liste.forEach((x, i) => { x.schritt = i + 1; });
   return { aktiv: true, liste, draussen };
 }
