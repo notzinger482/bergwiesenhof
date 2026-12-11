@@ -342,7 +342,7 @@ function docMetzger(ma) {
   const t = ma.tier;
   // seit 3.7.22 (Wunsch Nutzer 11.12.): nur noch Hack, Gulasch, Rouladen und ganze Ochsenschwänze – alles andere kommt am Stück und wird zu Hause zugeschnitten
   const rows = [['Hackfleisch', `${fmtNum(ma.hack.bestelltKiste, 1)} kg`], ['Gulasch', `${fmtNum(ma.gulasch.bestelltKiste, 1)} kg`],
-    ['Rouladen', `${fmtNum(ma.rouladen.stk)} Stück`, `ca. ${fmtNum(ma.rouladen.kg, 1)} kg`]];
+    ['Rouladen', `${fmtNum(ma.rouladen.stk)} Stück`]]; // seit 3.7.29 ohne kg (Wunsch Nutzer)
   if (ma.ochs.ganz > 0) rows.push(['Ochsenschwanz', `${fmtNum(ma.ochs.ganz)} Stück ganz lassen`, ma.ochs.ganzListe.map(x => 'Nr. ' + (x.nrT || x.nr)).join(', ')]);
   const bl = [{ type: 'kv', rows }];
   if (ma.usRouladen) bl.push({ type: 'text', bold: true, text: 'Reicht die Oberschale nicht: Unterschale zu Rouladen schneiden.' });
@@ -548,7 +548,7 @@ function docBestellung(o) {
   for (const a of S.artikel) {
     const q = qty(S, o, a.name); if (!(q > 0)) continue;
     const po = portionOf(S, o, a.name), p = (o.pos && o.pos[a.name]) || {};
-    const menge = po && po.stk > 0 ? `${fmtNum(po.stk)} Stk (ca. ${fmtNum(q, 1)} kg)` : `${fmtNum(q, 3)} ${a.einheit === 'Stk' ? 'Stk' : 'kg'}`;
+    const menge = po && po.stk > 0 ? `${fmtNum(po.stk)} Stk` : `${fmtNum(q, 3)} ${a.einheit === 'Stk' ? 'Stk' : 'kg'}`;
     const hinw = [po && (po.pack || !(po.stk > 0)) ? po.text : '', a.name === OCHS ? (p.amStueck && a.amStueck ? 'ganz' : 'geschnitten') : p.amStueck && a.amStueck ? 'am Stück' : '', nv.includes(a.name) ? 'nicht vakuumieren' : ''].filter(Boolean).join(' · ');
     rows.push([a.name, menge, hinw]);
   }

@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.28';
+const APP_VERSION = '3.7.29';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -309,6 +309,7 @@ function mcheckTabelle(fd) {
   return `${fd.zeilen.length ? `<table class="tab mcheck-tab"><thead><tr><th>Artikel</th><th class="r">bestellt</th><th class="r">verfügbar</th><th class="r">fehlt</th></tr></thead><tbody>${fd.zeilen.map(z => {
         const stk = n => z.stkBestellt !== undefined ? ` <span class="klein">(${fmtNum(n)} ${esc(z.stkText)})</span>` : z.btlBestellt !== undefined ? ` <span class="klein">(${fmtNum(n)} Btl)</span>` : '';
         const nB = z.stkBestellt !== undefined ? z.stkBestellt : z.btlBestellt, nV = z.stkVerf !== undefined ? z.stkVerf : z.btlVerf;
+        if (z.stkText === 'Stück') return `<tr><td class="fett">${esc(z.art)}</td><td class="r">${fmtNum(z.stkBestellt)} Stk</td><td class="r">ca. ${fmtNum(z.stkVerf)} Stk</td><td class="r warn">${fmtNum(z.stkBestellt - z.stkVerf)} Stk</td></tr>`; // seit 3.7.29: in Stück bestellt → nur Stück
         return `<tr><td class="fett">${esc(z.art)}</td><td class="r">${fmtNum(z.bestelltKg, 2)} kg${stk(nB)}</td><td class="r">ca. ${fmtNum(z.verfuegbarKg, 2)} kg${stk(nV)}</td><td class="r warn">${fehlKgText(z.fehltKg)}${nB !== undefined ? ` <span class="klein">(${fmtNum(nB - nV)} ${z.stkBestellt !== undefined ? 'Stk' : 'Btl'})</span>` : ''}</td></tr>`; }).join('')}</tbody></table>` : ''}
       ${fd.sonst.length ? `<p style="margin:6px 0">${fd.sonst.map(esc).join('<br>')}</p>` : ''}`;
 }
@@ -454,12 +455,12 @@ function viewBestellung(nr, q, vorlage) {
         // vorher automatisch berechnet/geschätzt? (muss VOR dem Entfernen der Klassen gemerkt werden)
         const warAuto = mF.classList.contains('auto') || mF.classList.contains('schaetz');
         const gesperrt = !!$('[data-f=anzahl]', tr); // seit 3.7.28 (Wunsch Patrick 11.12.): wo es Anzahl × g gibt, ist „= Menge“ nur Ergebnis
-        mF.classList.remove('auto', 'schaetz', 'fehlt'); mF.readOnly = gesperrt; if (gesperrt) mF.classList.add('auto');
+        mF.classList.remove('auto', 'schaetz', 'fehlt'); mF.readOnly = gesperrt; if (gesperrt) mF.classList.add('auto'); mF.placeholder = 'kg';
         const gF = $('[data-f=g]', tr); if (gF && (GANZ_ZEILE.includes(a.name) || a.name === BRATEN)) { const gz = !!ganzZeileSonder(o, a.name); gF.readOnly = gz; gF.classList.toggle('auto', gz); if (gz) gF.value = ''; } // Filet am Stück: „× g“ leer und gesperrt (seit 3.7.28)
         if (an > 0 && g > 0) { mF.value = fmtIn(an * g / 1000, 3); mF.classList.add('auto'); mF.readOnly = true; }
         else if (an > 0 && !(num(p.menge) > 0)) {
           const sg = posStueckG(S, a, p, Object.assign({}, o, { tier: o.tier || vors }));
-          if (sg > 0) { mF.value = fmtIn(an * sg / 1000, 3); mF.classList.add('schaetz'); mF.readOnly = true; }
+          if (sg > 0) { mF.value = ''; mF.placeholder = 'Stk'; mF.classList.add('schaetz'); mF.readOnly = true; } // seit 3.7.29: in Stück bestellt → keine kg
           else { mF.value = ''; mF.classList.add('fehlt'); }
         } else if (warAuto) mF.value = has(p.menge) ? fmtIn(p.menge, 3) : ''; // Anzahl/g gelöscht → berechneten Wert entfernen
       }

@@ -268,6 +268,7 @@ details.karte summary { cursor: pointer; }
 .vd-menge { padding: 0 !important; }
 .vd-mbox { display: inline-block; width: 62%; height: calc(var(--rh, 7mm) - 0.6mm); border: 1px solid #222; background: #fff; vertical-align: middle; }
 .vd-einh { font-size: 7.5pt; margin-left: 1mm; vertical-align: middle; }
+.vd-einh br + * , .vd-einh { line-height: 1.05; display: inline-block; } /* seit 3.7.29: kg/Stk untereinander */
 .vd-hint { font-size: 7pt !important; color: #777; font-style: italic; }
 .vd-bem { margin-top: 3mm; }
 .vd-hof { display: flex; justify-content: flex-end; align-items: center; gap: 2mm; font-size: 8pt; font-weight: 700; margin-top: 1.5mm; }
@@ -277,6 +278,7 @@ details.karte summary { cursor: pointer; }
 
 /* A5: zwei Formulare auf einem A4-Blatt */
 .vd-blatt-a5 { width: 210mm; height: 296mm; position: relative; background: #fff; }
+.vd-blatt-a5.einzeln { height: 148mm; overflow: hidden; } /* seit 3.7.29: ein A5-Blatt (quer) */
 .vd-a5 { height: 148mm; padding: 6mm 8mm 4mm; display: flex; flex-direction: column; font-size: 8.5pt; }
 .vd-schnitt { height: 0; border-top: 1px dashed #999; position: relative; font-size: 9pt; color: #999; }
 .vd-schnitt { line-height: 0; padding-left: 3mm; }
@@ -319,6 +321,8 @@ details.karte summary { cursor: pointer; }
 @media print {
   @page vordruck { size: A4; margin: 0; }
   .druckseite.vordruck { page: vordruck; }
+  @page vordruck5 { size: A5 landscape; margin: 0; }
+  .druckseite.vordruck.a5 { page: vordruck5; }
 }
 
 /* Kunden-Vorschläge im Bestellformular */

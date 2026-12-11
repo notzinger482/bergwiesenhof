@@ -45,7 +45,13 @@ function vdArtikel() {
     if (btl) hint = `Beutel à ${num(a.beutelG)} g`;
     else if (a.amStueck && a.name === 'Beinscheiben') hint = 'am Stück = ganze Wade';
     else if (a.amStueck && a.name === OCHS) hint = 'am Stück = ganz';
-    return { name: a.name, preis: vdEur(artPreis(S, a, pl)), einheit: btl ? 'Btl' : a.einheit === 'Stk' ? 'Stk' : 'kg', hint, amStueck: !!a.amStueck };
+    // seit 3.7.29 (Wunsch Nutzer 11.12.): nur auf dem aktuellen Zettel (archivierte bleiben unverändert) – ganze Stücke und kg oder Stück klar trennen
+    const neu = !(pl && pl.vd), sa = neu && art(S, a.name), stw = neu && !btl && a.einheit !== 'Stk' && sa && num(sa.stueckG) > 0;
+    const ganz = neu && GANZ_ZEILE.includes(a.name);
+    if (neu && ganz) hint = 'am Stück = ganzes ' + a.name;
+    else if (neu && a.name === 'Leber' && a.amStueck) hint = 'am Stück = nicht geschnitten';
+    else if (neu && a.name === 'Braten') hint = 'ganz: Bürgerm.-St., Falsches Filet';
+    return { name: a.name, preis: vdEur(artPreis(S, a, pl)), einheit: btl ? 'Btl' : a.einheit === 'Stk' ? 'Stk' : stw ? 'kg<br>Stk' : 'kg', beides: stw, hint, amStueck: !!a.amStueck || ganz };
   });
 }
 function vdPaket() {
@@ -68,7 +74,7 @@ function vdBestellA4() {
    <div class="vd-pz"><span class="vd-pname">Limousin-Genussfleischpaket</span><span class="vd-anz"><b>Anzahl Pakete:</b>${VD_BOX}</span></div>
    <div class="vd-pz"><span><b class="vd-ppreis">${p.preis} / kg</b> <b>· ${esc(p.anteil)} · ${esc(p.kg)}</b></span></div>
    <div class="vd-pz"><span class="vd-inhalt">Steak · Rostbraten · Rouladen · Bratenstücke/Gulasch · Hackfleisch · Siedfleisch · Beinscheibe · Suppenknochen (SK) · Soßenknochen (FK)</span><span class="vd-anz"><b>vakuumieren (${p.vak} / Paket)</b>${VD_BOX.replace('vd-box', 'vd-box klein')}</span></div></div>
-  <div class="vd-zw"><b>Einzelne Stücke</b><span>Einzelstücke werden vakuumiert · „nicht vakuumieren“ nur ankreuzen, wenn nicht gewünscht</span></div>
+  <div class="vd-zw"><b>Einzelne Stücke</b><span>${arts.some(a => a.beides) ? 'kg oder Stk: bitte einkreisen · ' : ''}Einzelstücke werden vakuumiert · „nicht vakuumieren“ nur ankreuzen, wenn nicht gewünscht</span></div>
   <table class="vd-tab" style="--rh:${rowH}mm"><colgroup><col style="width:28%"><col style="width:15%"><col style="width:13%"><col style="width:22%"><col style="width:9%"><col style="width:13%"></colgroup>
    <thead><tr><th>Artikel</th><th class="r">Preis</th><th class="c">Menge</th><th>Wunsch / Portionen<br>(z. B. 6 × 500 g)</th><th class="c">am<br>Stück</th><th class="c">nicht<br>vakuumieren</th></tr></thead><tbody>
    ${arts.map(a => `<tr><td class="vd-art">${esc(a.name)}</td><td class="r">${a.preis} / kg</td><td class="vd-menge"><span class="vd-mbox"></span><span class="vd-einh">${a.einheit}</span></td><td class="vd-hint">${esc(a.hint)}</td><td class="c">${a.amStueck ? VD_BOX.replace('vd-box', 'vd-box klein') : ''}</td><td class="c">${VD_BOX.replace('vd-box', 'vd-box klein')}</td></tr>`).join('')}
@@ -85,7 +91,7 @@ function vdBestellA5() {
   const rowH = Math.min(8, 72 / Math.max(1, n1));
   const tab = l => `<table class="vd-tab a5" style="--rh:${rowH}mm"><colgroup><col style="width:33%"><col style="width:17%"><col style="width:17%"><col style="width:13%"><col style="width:10%"><col style="width:10%"></colgroup>
     <thead><tr><th>Artikel</th><th class="r">Preis/kg</th><th class="c">Menge</th><th>Wunsch</th><th class="c">am<br>Stück</th><th class="c">nicht<br>vak.</th></tr></thead><tbody>
-    ${l.map(a => `<tr><td class="vd-art">${esc(a.name)}</td><td class="r">${a.preis}</td><td class="vd-menge"><span class="vd-mbox"></span><span class="vd-einh">${a.einheit}</span></td><td class="vd-hint">${esc(a.hint.replace('Beutel à', 'Btl à').replace('am Stück = ', ''))}</td><td class="c">${a.amStueck ? VD_BOX.replace('vd-box', 'vd-box klein') : ''}</td><td class="c">${VD_BOX.replace('vd-box', 'vd-box klein')}</td></tr>`).join('')}
+    ${l.map(a => `<tr><td class="vd-art">${esc(a.name)}</td><td class="r">${a.preis}</td><td class="vd-menge"><span class="vd-mbox"></span><span class="vd-einh">${a.einheit}</span></td><td class="vd-hint">${esc(a.hint.replace('Beutel à', 'Btl à').replace('am Stück = ', '').replace('ganz: Bürgerm.-St., Falsches Filet', '').replace('nicht geschnitten', 'ungeschn.'))}</td><td class="c">${a.amStueck ? VD_BOX.replace('vd-box', 'vd-box klein') : ''}</td><td class="c">${VD_BOX.replace('vd-box', 'vd-box klein')}</td></tr>`).join('')}
     ${Array(n1 - l.length).fill('<tr><td colspan="6"></td></tr>').join('')}</tbody></table>`;
   return `<div class="vd vd-a5">
   <div class="vd-kopf">${VD_LOGO}<div class="vd-kopf-r"><div class="vd-titel">Bestellformular – Fleisch vom Limousin-Rind</div><div class="vd-k">Verbindliche Bestellung · Preise gültig ab ${esc(vdT('preiseAb'))} · alle Preise inkl. 7 % MwSt.</div></div></div>
@@ -94,11 +100,12 @@ function vdBestellA5() {
   <div class="vd-paket"><div class="vd-pz"><span class="vd-pname">★ Genussfleischpaket</span><b>${p.preis} / kg · ${esc(p.anteil)} · ${esc(p.kg)}</b><span class="vd-anz"><b>Anzahl Pakete:</b>${VD_BOX}</span></div>
    <div class="vd-pz"><span class="vd-inhalt">Steak · Rostbraten · Rouladen · Braten/Gulasch · Hack · Siedfleisch · Beinscheibe · Suppen- u. Soßenknochen</span><span class="vd-anz"><b>vakuumieren (${p.vak} je Paket)</b>${VD_BOX.replace('vd-box', 'vd-box klein')}</span></div></div>
   <div class="vd-zwei">${tab(sp[0])}${tab(sp[1])}</div>
-  <div class="vd-unten"><div class="vd-feld vd-bem"><b>Bemerkung</b><span class="vd-linie"></span></div><div class="vd-hof">Einzelstücke werden vakuumiert – „nicht vak.“ ankreuzen, wenn nicht gewünscht</div></div>
+  <div class="vd-unten"><div class="vd-feld vd-bem"><b>Bemerkung</b><span class="vd-linie"></span></div><div class="vd-hof">${arts.some(a => a.beides) ? 'kg/Stk einkreisen · Einzelstücke vakuumiert' : 'Einzelstücke werden vakuumiert'} – „nicht vak.“ ankreuzen, wenn nicht gewünscht</div></div>
   <div class="vd-fuss1">Bergwiesenhof · ${esc(vdT('vdName'))} · ${esc(vdT('vdAdresse'))} · Tel. ${esc(vdT('vdTel'))} · Abholung ${esc(vdT('vdAbholungKurz'))}</div>
   </div>`;
 }
-function vdBlattA5() { const h = vdBestellA5(); return `<div class="vd-blatt-a5">${h}<div class="vd-schnitt">✂</div>${h}</div>`; }
+// seit 3.7.29 (Wunsch Nutzer 11.12., A5-Papier gekauft): ein Formular je A5-Blatt (quer) statt zwei auf A4
+function vdBlattA5() { return `<div class="vd-blatt-a5 einzeln">${vdBestellA5()}</div>`; }
 
 // ---------- Infozettel ----------
 function vdInfo() {
@@ -125,13 +132,13 @@ function vdInfo() {
 
 const VD_LISTE = [
   ['a4', 'Bestellformular A4', 'ein Formular je A4-Blatt', vdBestellA4],
-  ['a5', 'Bestellformular A5', 'zwei Formulare je A4-Blatt (in der Mitte schneiden)', vdBlattA5],
+  ['a5', 'Bestellformular A5', 'ein Formular je A5-Blatt (A5 quer, im Druckdialog Papier A5 wählen)', vdBlattA5],
   ['info', 'Infozettel „So läuft’s ab“', 'A4', vdInfo]
 ];
 function vdDrucken(k) {
   const v = VD_LISTE.find(x => x[0] === k); if (!v) return;
   const st = document.getElementById('druckfuss'); if (st) st.textContent = ''; // keine Fußzeile der Unterlagen
-  document.getElementById('druck').innerHTML = `<section class="druckseite vordruck">${v[3]()}</section>`;
+  document.getElementById('druck').innerHTML = `<section class="druckseite vordruck${k === 'a5' ? ' a5' : ''}">${v[3]()}</section>`;
   const imgs = [...document.querySelectorAll('#druck img')];
   Promise.all(imgs.map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => setTimeout(() => window.print(), 80));
 }

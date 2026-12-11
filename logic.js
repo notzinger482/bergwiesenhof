@@ -323,7 +323,7 @@ function sonderOf(S, o) {
       let w = istWade(a, p) ? 'Wade am Stück' : 'am Stück';
       if (istWade(a, p)) { if (num(p.anzahl) > 0) w = `${fmtNum(p.anzahl)} ${num(p.anzahl) > 1 ? 'Waden' : 'Wade'} am Stück`; }
       else if (num(p.anzahl) > 0) w += ` (${fmtNum(p.anzahl)} Stück${num(p.g) > 0 ? ' à ' + fmtNum(p.g) + ' g' : ''})`;
-      out.push({ art: a.name, menge: q > 0 ? q : null, wunsch: w, auto: true, metzger: false }); // seit 3.7.22 (Nutzer 11.12.): alles kommt am Stück, der Hof schneidet selbst
+      out.push({ art: a.name, menge: q > 0 ? q : null, wunsch: w, auto: true, metzger: false, ...(num(p.anzahl) > 0 && !(num(p.g) > 0) ? { stkBest: true } : {}) }); // stkBest (seit 3.7.29): in Stück bestellt → keine kg anzeigen // seit 3.7.22 (Nutzer 11.12.): alles kommt am Stück, der Hof schneidet selbst
     }
   }
   for (const s of (o.sonder || [])) if (s && s.art) {
@@ -419,7 +419,7 @@ function sortenAdj(S, o, name) {
 }
 const sonderText = (S, s) => {
   const a = art(S, s.art);
-  return (has(s.menge) ? (s.ca ? 'ca. ' + fmtNum(s.menge, 1) : fmtNum(s.menge, 3)) + ' ' + (a ? a.einheit : '') + ' ' : '') + s.art + (s.wunsch ? ' – ' + s.wunsch : '');
+  return (has(s.menge) && !s.stkBest && !(num(s.ganz) > 0) ? (s.ca ? 'ca. ' + fmtNum(s.menge, 1) : fmtNum(s.menge, 3)) + ' ' + (a ? a.einheit : '') + ' ' : '') + s.art + (s.wunsch ? ' – ' + s.wunsch : '');
 };
 // Packungen frei eingeben (seit 2.3): „2x500+2x700“ (g), „1500+1700“, „1,5kg+1,7kg“, „4+4 Stk“ oder „2x4 Stk“ (Stück je Packung).
 // Ganze Zahlen unter 20 ohne Einheit gelten als Stück, ab 20 als Gramm, Kommazahlen unter 20 als kg.
@@ -449,7 +449,9 @@ function packParse(S, a, txt) {
   const text = zus.map(x => x.g ? `${fmtNum(x.n)} × ${fmtNum(x.g)} g` : `${fmtNum(x.n)} ${x.n === 1 ? 'Packung' : 'Packungen'} à ${fmtNum(x.stk)} Stück`).join(' + ');
   return { teile: zus, kg, stk, packungen, text };
 }
-const packGilt = (S, a, p) => { if (!p || !p.pack) return null; const r = packParse(S, a, p.pack); return r && !r.fehler && Math.abs(r.kg - num(p.menge)) < 0.006 ? r : null; };
+// seit 3.7.29 (Fehler Nutzer 11.12.): Packungen nur in Stück („3x5“) gelten auch, wenn das Stückgewicht in den Einstellungen inzwischen anders ist
+// (Menge war mit dem alten Stückgewicht gerechnet) – Stückzahl zählt, kg bleibt die gespeicherte Menge
+const packGilt = (S, a, p) => { if (!p || !p.pack) return null; const r = packParse(S, a, p.pack); if (!r || r.fehler) return null; if (Math.abs(r.kg - num(p.menge)) < 0.006) return r; return r.teile.every(x => x.stk) && num(p.menge) > 0 ? Object.assign({}, r, { kg: num(p.menge) }) : null; };
 // Portionierung: [{art, anzahl, g, text, kg}]
 function portionenOf(S, o) {
   const out = [];
@@ -575,7 +577,7 @@ function bestellText(S, o) {
     if (q > 0) {
       const po = portionOf(S, o, a.name);
       const ochsTxt = a.name === OCHS ? (o.pos[a.name] && o.pos[a.name].amStueck && a.amStueck ? ' (ganz)' : ' (geschnitten)') : '';
-      if (po && po.stk > 0) t.push(`${fmtNum(po.stk)} ${a.name} (${po.pack ? po.text + ', ' : ''}ca. ${fmtNum(q, 1)} kg)`); // nach Stück bestellt: Stückzahl vorne
+      if (po && po.stk > 0) t.push(`${fmtNum(po.stk)} ${a.name}${po.pack ? ' (' + po.text + ')' : ''}`); // nach Stück bestellt: nur Stückzahl (seit 3.7.29 ohne kg, Wunsch Nutzer)
       else t.push(`${fmtNum(q, 3)} ${a.einheit === 'Stk' ? 'Stk' : 'kg'} ${a.name}${po ? ' (' + po.text + ')' : ''}${ochsTxt}`);
     }
   }
@@ -999,12 +1001,16 @@ function mengencheckT(S, t) {
     if (w > 0 && waden > maxW) f.push(`Wade am Stück (max. ${maxW}${t.glieder ? ' bei ' + t.name : ' je Tier'})`);
     if (bil.pakUeber[o.nr]) f.unshift('Genusspakete (' + bil.pakUeber[o.nr].join(', ') + ')');
     const fk = bil.fehlt[o.nr] || {};
-    out[o.nr] = f.length ? 'reicht nicht: ' + f.map(n => fk[n] > 0 ? `${n} −${fehlKgText(fk[n])}` : n).join(', ') : 'ok';
+    out[o.nr] = f.length ? 'reicht nicht: ' + f.map(n => fk[n] > 0 ? `${n} −${fehlTextO(S, o, n, fk[n])}` : n).join(', ') : 'ok';
   }
   return out;
 }
 // Fehlmenge als Text: unter 1 kg auf 0,05 kg genau, sonst 0,1 kg
 const fehlKgText = kg => fmtNum(kg < 1 ? Math.max(0.05, Math.round(kg * 20) / 20) : Math.round(kg * 10) / 10, 2) + ' kg';
+// seit 3.7.29 (Wunsch Nutzer 11.12.): in Stück bestellt → nur Stück zeigen, nach kg bestellt → nur kg. Stückzahl, wenn in Stück bestellt (sonst 0)
+const stkBestellt = (S, o, name) => { const a = art(S, name); if (!a || !o.pos || !o.pos[name]) return 0; if (a.einheit === 'Stk') return num(o.pos[name].menge); const po = portionOf(S, o, name); return po && po.stk > 0 ? po.stk : 0; };
+// Fehlmenge einer Bestellung: in Stück bestellt → „2 Stk“, sonst kg
+const fehlTextO = (S, o, name, kg) => { const n = stkBestellt(S, o, name), q = qty(S, o, name); return n > 0 && q > 0 ? `${fmtNum(Math.min(n, Math.max(1, Math.ceil(kg / (q / n) - 0.01))))} Stk` : fehlKgText(kg); };
 // Fehlmengen einer Bestellung im Detail – auch für das offene Formular (o = Formular-Kopie, ersetzt die gespeicherte Fassung).
 // Je Artikel: bestellt / verfügbar / fehlt in kg, dazu Stück bzw. Beutel und der Wert, auf den man kürzen könnte.
 function fehlDetail(S, o) {
@@ -1477,7 +1483,7 @@ function hofVorziehRechnen(S, t, gl, kand) {
       try {
         zielSetzen(o, t.name); o.rang = nextRang(S); handZuteilungMemo.clear();
         const k = kommissionierung(S, o.nr);
-        fehlt = k ? k.rows.filter(r => r.fehlt > 0.05).map(r => `${r.art} −${fmtNum(r.fehlt, r.einheit === 'Stk' ? 0 : 1)} ${r.einheit === 'Stk' ? 'Stk' : 'kg'}`) : ['nicht berechenbar'];
+        fehlt = k ? k.rows.filter(r => r.fehlt > 0.05).map(r => `${r.art} −${r.einheit === 'Stk' ? fmtNum(r.fehlt, 0) + ' Stk' : stkBestellt(S, o, r.art) > 0 ? fehlTextO(S, o, r.art, r.fehlt) : fmtNum(r.fehlt, 1) + ' kg'}`) : ['nicht berechenbar'];
         stoert = [...basis].some(([nr, f]) => fehltVon(nr) > f + 0.05);
         // Kisten von Hand: mehr zugeteilt als in den Kisten steht → reicht nicht aus dem Rest
         const kn = knapp();
@@ -2222,7 +2228,7 @@ function handZuteilungRoh(S, tierName) {
       let stk = 0;
       if (stw) {
         const p = o.pos && o.pos[a.name];
-        const eStk = !(E > 0.0001) ? 0 : a.einheit === 'Stk' ? Math.round(E) : p && num(p.anzahl) > 0 && !(specSum(S, o, a.name) > 0) ? Math.round(num(p.anzahl)) : Math.max(1, Math.round(E * 1000 / num(a.stueckG)));
+        const eStk = !(E > 0.0001) ? 0 : a.einheit === 'Stk' ? Math.round(E) : p && num(p.anzahl) > 0 && !(specSum(S, o, a.name) > 0) ? Math.round(num(p.anzahl)) : p && p.pack && !(specSum(S, o, a.name) > 0) && (portionOf(S, o, a.name) || {}).stk > 0 ? portionOf(S, o, a.name).stk : Math.max(1, Math.round(E * 1000 / num(a.stueckG))); // seit 3.7.29: Packungen in Stück zählen genau
         const fStk = F > 0 ? Math.max(1, Math.round(num(o.pakete) * (pakStk || F * 1000 / num(o.pakete) / num(a.stueckG || 1)))) : 0;
         stk = eStk + fStk;
       }
@@ -2592,13 +2598,13 @@ function pickAnzeige(S, o, p, picks, rows) {
     const pk = packGilt(S, a, pos);
     if (pk) {
       const t = pk.teile.map(x => x.stk ? `${fmtNum(x.n)} × ${fmtNum(x.stk)} Stk` : `${fmtNum(x.n)} × ${fmtNum(x.g)} g`).join(' + ');
-      return { gross: t, klein: (pk.stk > 0 ? `${fmtNum(pk.stk)} Stk, ` : '') + kgTxt(pk.kg, pk.stk > 0), nachStk };
+      return { gross: t, klein: pk.stk > 0 ? (pk.teile.every(x => x.stk) ? `${fmtNum(pk.stk)} Stk` : `${fmtNum(pk.stk)} Stk, ${kgTxt(pk.kg)}`) : kgTxt(pk.kg), nachStk, ...(pk.teile.every(x => x.stk) ? { stkGenau: pk.stk } : {}) };
     }
     if (a.beutelG > 0 && num(pos.menge) > 0) return { gross: `${fmtNum(pos.menge)} Btl`, klein: `à ${fmtNum(a.beutelG)} g, ${kgTxt(p.menge)}`, nachStk: false };
-    if (po && po.stk > 0) return { gross: `${fmtNum(po.stk)} Stk`, klein: kgTxt(p.menge, true), nachStk };
+    if (po && po.stk > 0) return { gross: `${fmtNum(po.stk)} Stk`, klein: '', nachStk, stkGenau: po.stk }; // seit 3.7.29: in Stück bestellt → keine kg
     if (po && po.g > 0) return { gross: `${fmtNum(po.anzahl)} × ${fmtNum(po.g)} g`, klein: kgTxt(p.menge), nachStk: false };
-    if (po && po.text) return { gross: po.text, klein: kgTxt(p.menge, true), nachStk: false };
-    return { gross: kgTxt(num(pos.menge) > 0 ? num(pos.menge) : p.menge), klein: stk ? `ca. ${fmtNum(stk)} Stk` : '', nachStk: false };
+    if (po && po.text) return { gross: po.text, klein: '', nachStk: false };
+    return { gross: kgTxt(num(pos.menge) > 0 ? num(pos.menge) : p.menge), klein: '', nachStk: false }; // seit 3.7.29: nach kg bestellt → keine Stückzahl
   }
   // auf mehrere Kisten verteilt oder mit Genusspaket: Teilmenge in der Einheit der Bestellung, dazu die Bestellung klein
   const best = po && po.stk > 0 ? `${fmtNum(po.stk)} Stk` : po && po.text ? po.text : pos && num(qty(S, o, p.art)) > 0 ? kgTxt(qty(S, o, p.art)) : '';
@@ -2611,15 +2617,15 @@ function pickAnzeige(S, o, p, picks, rows) {
   // Paket in Stück + einzeln nach kg bestellt (z. B. 8 Rouladen fürs Paket + 1 kg einzeln): beides so hinschreiben
   if (mitPak && stk && einzig && !(po && po.stk > 0) && qty(S, o, p.art) - specSum(S, o, p.art) > 0.0001) {
     const pakStk = paketListe(S).filter(x => x.art === p.art).reduce((t, x) => t + num(x.anzahl), 0) * num(o.pakete);
-    if (pakStk > 0) return { gross: `${fmtNum(pakStk)} Stk + ${kgTxt(qty(S, o, p.art) - specSum(S, o, p.art))}`, klein: `${fmtNum(pakStk)} Stk fürs Paket + ${kgTxt(qty(S, o, p.art) - specSum(S, o, p.art))} einzeln · zusammen ${kgTxt(p.menge, true)}`, nachStk: true };
+    if (pakStk > 0) return { gross: `${fmtNum(pakStk)} Stk + ${kgTxt(qty(S, o, p.art) - specSum(S, o, p.art))}`, klein: `${fmtNum(pakStk)} Stk fürs Paket + ${kgTxt(qty(S, o, p.art) - specSum(S, o, p.art))} einzeln`, nachStk: true };
   }
   if (mitPak && stk && einzig && !(has(p.stkHand) && p.stkHand > 0)) { // ganze Menge aus einer Kiste: Stückzahl genau aus der Paket-Zusammensetzung
     const pakStk = paketListe(S).filter(x => x.art === p.art).reduce((t, x) => t + num(x.anzahl), 0) * num(o.pakete);
     const einzStk = po && po.stk > 0 ? po.stk : qty(S, o, p.art) > 0 ? null : 0;
     if (pakStk > 0 && einzStk !== null) stkG = pakStk + einzStk;
   }
-  if ((nachStk || mitPak) && stkG) return { gross: `${fmtNum(stkG)} Stk`, klein: [kgTxt(p.menge, true), extra].filter(Boolean).join(' · '), nachStk: true };
-  return { gross: kgTxt(p.menge), klein: [stk ? `ca. ${fmtNum(stk)} Stk` : '', extra].filter(Boolean).join(' · '), nachStk: false };
+  if ((nachStk || mitPak) && stkG) return { gross: `${fmtNum(stkG)} Stk`, klein: extra, nachStk: true };
+  return { gross: kgTxt(p.menge), klein: extra, nachStk: false };
 }
 function kommissionierung(S, nr) {
   const o = S.bestellungen.find(x => x.nr === nr);
@@ -2659,9 +2665,9 @@ function kommissionierung(S, nr) {
         if (c.k.art === HACK) verp = 'vom Hack-Tisch (fertig verpackt)';
         else if (c.k.art === OCHS) verp = ochsGanz(S, o) ? 'ganz – wiegen, Preis nach kg' : 'geschnitten – wiegen, Preis nach kg';
         else {
-          const po = portionOf(S, o, c.k.art); if (po) verp = po.stk > 0 ? `einzeln ${fmtNum(po.stk)} Stück${po.pack ? ' (' + po.text + ')' : ''}, ca. ${fmtNum(po.kg, 1)} kg` : (po.kg > 0 ? `einzeln ${fmtNum(po.kg, 2)} kg als ` : '') + po.text;
+          const po = portionOf(S, o, c.k.art); if (po) verp = po.stk > 0 ? `einzeln ${fmtNum(po.stk)} Stück${po.pack ? ' (' + po.text + ')' : ''}` : (po.kg > 0 ? `einzeln ${fmtNum(po.kg, 2)} kg als ` : '') + po.text;
           const pz = num(o.pakete) > 0 ? paketListe(S).filter(x => x.art === c.k.art) : [];
-          if (pz.length) verp += (verp ? ' · ' : '') + 'Paket: ' + pz.map(x => `${fmtNum(num(o.pakete) * num(x.anzahl))} × ${gText(paketG(S, x))}`).join(' + ');
+          if (pz.length) verp += (verp ? ' · ' : '') + 'Paket: ' + pz.map(x => mitStueck(S, x.art) && num(x.anzahl) >= 1 ? `${fmtNum(num(o.pakete) * num(x.anzahl))} Stk` : `${fmtNum(num(o.pakete) * num(x.anzahl))} × ${gText(paketG(S, x))}`).join(' + '); // seit 3.7.29: Stückartikel im Paket nur in Stück
         }
         if (c.k.info && c.k.art !== OCHS) verp = `${c.k.hand ? 'Notiz Kiste' : 'Kiste enthält'}: ${c.k.info}` + (verp ? ' · ' + verp : '');
         const basis = verp; // ohne „aus Teilstück“ (für den Braten-Sonderwunsch, seit 3.7.19)
@@ -2702,7 +2708,7 @@ function kommissionierung(S, nr) {
       if (!(num(s.menge) > 0) || istOrgan(s.art)) continue;
       if (!s.metzger) { // mache ich selbst: aus der normalen Kiste, Hinweis an die Pick-Zeile dieses Artikels
         const pz = picks.find(p => p.art === s.art && !p.sonderfall && !p.hackTisch && !p.innTisch) || picks.find(p => p.art === s.art && !p.sonderfall);
-        const txt = `SELBST: ${fmtNum(s.menge, 3)} ${(art(S, s.art) || {}).einheit || 'kg'}${s.wunsch ? ' „' + s.wunsch + '“' : ''} zuschneiden`;
+        const txt = `SELBST: ${s.stkBest || num(s.ganz) > 0 ? '' : fmtNum(s.menge, 3) + ' ' + ((art(S, s.art) || {}).einheit || 'kg') + ' '}${s.wunsch ? '„' + s.wunsch + '“ ' : ''}zuschneiden`; // seit 3.7.29: in Stück → ohne kg
         // Braten aus einem bestimmten Teilstück (seit 3.7.19, Fehler Nutzer 10.12.): das gewünschte Teilstück steht vorne statt
         // „aus Bürgermeisterstück · SELBST: … „aus Falsches Filet““; passt die Kiste nicht, steht dabei, wo das Teilstück liegt
         if (pz && s.teil && pz.teile) {
@@ -2737,12 +2743,12 @@ function kommissionierung(S, nr) {
     p.stkSoll = has(p.stkHand) && p.stkHand > 0 ? Math.round(p.stkHand) : stkSoll(S, p);
   }
   // Anzeige der Menge so, wie bestellt (seit 3.7.3, Wunsch Nutzer): 2 kg → „2 kg“, 4x4 → „4 × 4 Stk“, 16 Stück → „16 Stk“
-  for (const p of picks) if (!p.hackTisch && !p.innTisch && !p.sonderfall) p.anz = pickAnzeige(S, o, p, picks, rows);
+  for (const p of picks) if (!p.hackTisch && !p.innTisch && !p.sonderfall) { p.anz = pickAnzeige(S, o, p, picks, rows); if (p.anz.stkGenau && !(has(p.stkHand) && p.stkHand > 0)) p.stkSoll = p.anz.stkGenau; } // seit 3.7.29: in Stück bestellt → Soll-Stück genau so
   // Sonderfall mit portionierter Bestellung (seit 3.7.5, Fehler Nutzer: „6 × 500 g“ Hack ging verloren): Portionierung groß bzw. als Hinweis
   for (const p of picks) if (p.sonderfall) {
     const po = portionOf(S, o, p.art);
     if (!po || !po.text || !(po.g > 0 || po.stk > 0 || po.pack)) continue;
-    if (Math.abs(num(po.kg) - num(p.menge)) < 0.011) p.anz = { gross: po.text.replace(/ Stück$/, ' Stk'), klein: `${fmtNum(p.menge, 3)} ${p.einheit} · Sonderfall`, nachStk: po.stk > 0 };
+    if (Math.abs(num(po.kg) - num(p.menge)) < 0.011) p.anz = { gross: po.text.replace(/ Stück$/, ' Stk'), klein: po.stk > 0 ? 'Sonderfall' : `${fmtNum(p.menge, 3)} ${p.einheit} · Sonderfall`, nachStk: po.stk > 0 };
     else if (po.g > 0 && Math.abs(num(p.menge) * 1000 / po.g - Math.round(num(p.menge) * 1000 / po.g)) < 0.01) p.anz = { gross: `${fmtNum(Math.round(num(p.menge) * 1000 / po.g))} × ${fmtNum(po.g)} g`, klein: `${fmtNum(p.menge, 3)} ${p.einheit} · Sonderfall`, nachStk: false };
     else p.verpacken += ` · Bestellung portioniert: ${po.text}`;
   }
