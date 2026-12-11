@@ -540,6 +540,26 @@ function docPick(ko) {
       ...ko.rows.filter(r => r.fehlt > 0).map(r => ({ type: 'text', warn: true, text: `Fehlt: ${fmtNum(r.fehlt, 2)} ${r.einheit} ${r.art}` }))], footer: fussZeile() };
 }
 
+// seit 3.7.26 (Wunsch Nutzer 11.12.): eine Bestellung ausdrucken (Knopf „Drucken“ neben „Speichern“ im Bestellformular)
+function docBestellung(o) {
+  const rows = [];
+  if (num(o.pakete) > 0) rows.push(['Genusspaket', `${fmtNum(o.pakete)} Stück`, num(o.pakVak) > 0 ? `davon ${fmtNum(o.pakVak)} vakuumiert` : '']);
+  const nv = nichtVak(S, o);
+  for (const a of S.artikel) {
+    const q = qty(S, o, a.name); if (!(q > 0)) continue;
+    const po = portionOf(S, o, a.name), p = (o.pos && o.pos[a.name]) || {};
+    const menge = po && po.stk > 0 ? `${fmtNum(po.stk)} Stk (ca. ${fmtNum(q, 1)} kg)` : `${fmtNum(q, 3)} ${a.einheit === 'Stk' ? 'Stk' : 'kg'}`;
+    const hinw = [po && (po.pack || !(po.stk > 0)) ? po.text : '', a.name === OCHS ? (p.amStueck && a.amStueck ? 'ganz' : 'geschnitten') : p.amStueck && a.amStueck ? 'am Stück' : '', nv.includes(a.name) ? 'nicht vakuumieren' : ''].filter(Boolean).join(' · ');
+    rows.push([a.name, menge, hinw]);
+  }
+  const so = sonderOf(S, o).filter(s => !s.auto);
+  return { title: `Bestellung Nr. ${nrText(o)} – ${o.name}`, sub: [[o.tel ? 'Tel. ' + o.tel : '', o.eingang ? 'bestellt am ' + fmtDate(o.eingang) : ''].filter(Boolean).join(' · '), 'Abholung: ' + zielText(S, zielVon(o))],
+    blocks: [{ type: 'table', head: ['Artikel', 'Menge', 'Hinweis'], widths: [3, 2.2, 4], align: ['', 'r', ''], rows, leer: 'keine Artikel' },
+      ...(so.length ? [{ type: 'h', text: 'Sonderwünsche' }, { type: 'text', text: so.map(s => sonderText(S, s)).join('\n') }] : []),
+      ...(o.packNotiz ? [{ type: 'text', bold: true, kasten: true, text: 'NOTIZ: ' + o.packNotiz }] : []),
+      { type: 'kv', rows: [['Preis (Richtwert)', 'ca. ' + fmtEur(schaetzpreis(S, o)), 'genauer Preis nach Gewicht']] }], footer: fussZeile() };
+}
+
 // =====================================================================
 //  Schlachttag (Unterlagen je Tier)
 // =====================================================================

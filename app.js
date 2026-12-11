@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.25';
+const APP_VERSION = '3.7.26';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -423,6 +423,7 @@ function viewBestellung(nr, q, vorlage) {
       <table class="tab art-tab${packAn ? '' : ' ohnepack'}"><thead><tr><th>Artikel</th><th class="r">Anzahl</th><th class="r">× g</th><th class="r">= Menge</th><th></th><th class="packspalte">Packungen</th><th class="c">am Stück</th><th class="c">vak.</th></tr></thead><tbody>${artRows}</tbody></table>
       <div class="summenleiste"><div class="platz" id="summe"></div>
         <button class="btn" data-act="leeren">${nr ? 'Abbrechen' : 'Leeren'}</button>
+        <button class="btn" data-act="bestDruck">Drucken</button>
         <button class="btn haupt" data-act="speichern" style="min-width:160px">Speichern</button></div>
     </div>
   </div>`;
@@ -600,6 +601,8 @@ function viewBestellung(nr, q, vorlage) {
     S.bestellungen = S.bestellungen.filter(x => x.nr !== nr); speichern(); ui.formDirty = false; meldung(`Bestellung Nr. ${nrText(o)} gelöscht.`); gehe('#/bestellungen');
   };
   ui.acts.speichern = () => bestellungSpeichern(o);
+  // seit 3.7.26: Drucken – Ungespeichertes wird vorher gespeichert (sonst stünde auf dem Zettel nicht, was im Formular steht)
+  ui.acts.bestDruck = async () => { if ((ui.formDirty || !o.nr) && !(await bestellungSpeichern(o))) return; docDrucken(docBestellung(o)); };
   { const zc = $('#zahloffen'); if (zc) zc.addEventListener('change', () => { ui.formDirty = true; }); }
   ui.acts.ueberbelegen = el => { if (el.dataset.w === '1') o.ueberbelegt = true; else delete o.ueberbelegt; ui.formDirty = true; aktualisieren(); meldung(el.dataset.w === '1' ? 'Als bewusst überbelegt markiert – bitte speichern.' : 'Überbelegung aufgehoben – bitte speichern.'); };
   // Auf die verfügbare Menge kürzen (nur im Formular – erst „Speichern“ übernimmt es)
@@ -792,6 +795,7 @@ async function bestellungSpeichern(o) {
     await dialog('Achtung – Mengencheck', `<p>${esc(txt)}</p>${warnSelbst ? `<p class="warn">${esc(check)}</p><p>Die Bestellung ist gespeichert. Bitte prüfen, ob sie aufs nächste Tier umgestellt werden soll (Tier im Formular ändern).</p>` : ''}${gekipptHtml}`);
   } else meldung(txt + (check ? ' – Mengencheck: ' + (o.ueberbelegt && check !== 'ok' ? 'bewusst überbelegt' : check) : ''));
   if (neu) { ui.renderHash = null; render(); } else history.back();
+  return true;
 }
 
 // =====================================================================
