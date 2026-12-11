@@ -69,7 +69,7 @@ const istOrgan = name => ORGANE.includes(name);
 // seit 3.7.28 (Wunsch Nutzer 11.12.): Filet ohne geschätztes Stückgewicht. Anzahl + Haken „am Stück“ = ganze Filets (Sonderwunsch ganz, je die Hälfte der Filet-Ausbeute),
 // ohne Haken nur Anzahl × g (Abschnitt). Alte Bestellungen „2 Filet“ ohne g rechnen weiter mit dem Stückgewicht.
 // Dasselbe beim Braten, wenn in der Zeile Bürgermeisterstück oder Falsches Filet gewählt ist (Wunsch Nutzer 11.12.).
-const GANZ_ZEILE = ['Filet'], GANZ_TEILE = ['Bürgermeisterstück', 'Falsches Filet (Buglende)'];
+const GANZ_ZEILE = ['Filet'], GANZ_TEILE = ['Bürgermeisterstück', 'Falsches Filet (Buglende)', 'Wade (Hesse)']; // Wade seit 3.7.30
 const ganzZeileSonder = (o, name) => (o && o.sonder || []).find(s => s && s.art === name && s.zeile && num(s.ganz) > 0);
 const ganzZeileMoeglich = (o, name) => GANZ_ZEILE.includes(name) || (name === 'Braten' && (o && o.sonder || []).some(s => s && s.art === name && s.zeile && GANZ_TEILE.includes(s.teil)));
 const einheitForm = a => a.beutelG > 0 ? 'Btl' : a.einheit; // wie im Eingabeblatt: kg / Btl / Stk
@@ -80,13 +80,15 @@ const paketListe = S => Array.isArray(S.settings.paket) ? S.settings.paket.filte
 const einzelGewicht = (S, name) => { const a = art(S, name); return !a ? 0 : num(a.beutelG) > 0 ? num(a.beutelG) : num(a.stueckG) > 0 ? num(a.stueckG) : 0; };
 const paketG = (S, p) => einzelGewicht(S, p.art) || num(p.g);
 // Beinscheiben „am Stück“ = ganze Wade (Anzahl = Waden)
-const istWade = (a, p) => a && a.name === BEIN && a.amStueck && p && p.amStueck;
+// seit 3.7.30 (Entscheidung Nutzer 11.12.): die ganze Wade läuft als Braten (Teilstück „Wade (Hesse)“, Haken „am Stück“), 2 je Tier, in der Kiste als
+// Braten/Wade – sie geht NICHT mehr von den Beinscheiben ab. „Beinscheiben am Stück“ gibt es nur noch bei alten Bestellungen (rechnen wie bisher).
+const istWade = (a, p) => a && a.name === BEIN && p && p.amStueck;
 // Gewicht einer Wade = Beinscheiben-Ausbeute des Tiers ÷ Waden je Tier (ohne Tier: Standard-Rind)
 const wadeKg = (S, tierName) => {
   const t = (tierName && S.tiere.find(x => sameText(x.name, tierName))) || { typ: 'Rind', sg: null };
-  const n = has(S.settings.maxWaden) && num(S.settings.maxWaden) > 0 ? num(S.settings.maxWaden) : 4;
-  return yieldArt(S, t, BEIN) / n;
+  return yieldArt(S, t, BEIN) / 4; // Schätzgewicht (wie bisher ein Viertel der Beinscheiben-Ausbeute) – gewogen wird beim Kommissionieren
 };
+const wadenJeTier = S => has(S.settings.maxWaden) && num(S.settings.maxWaden) > 0 ? num(S.settings.maxWaden) : 2;
 const posStueckG = (S, a, p, o) => istWade(a, p) ? wadeKg(S, o && o.tier) * 1000 : ganzZeileSonder(o, a.name) ? ((ganzStueckKg(S, o.tier, a.name, ganzZeileSonder(o, a.name).teil) || { kg: 0 }).kg * 1000) : num(a.stueckG);
 const gText = g => g >= 1000 ? fmtNum(g / 1000, 2) + ' kg' : fmtNum(g) + ' g';
 const paketKgArt = (S, name) => paketListe(S).filter(p => p.art === name).reduce((s, p) => s + num(p.anzahl) * paketG(S, p) / 1000, 0);
@@ -299,6 +301,7 @@ const ausbeuteArtikel = S => S.artikel.filter(a => num(a.anteil) > 0 || (rindEig
 // ---------- Bestellung: Mengen ----------
 // Menge je Artikel wie in Blatt "Bestellungen" (kg; Beutel-Artikel in kg; Stück-Artikel in Stk)
 function qty(S, o, name) {
+  if (o.fest && o.fest.kg && has(o.preisFest)) return num(o.fest.kg[name]); // seit 3.7.30: abgeholt/Archiv = Menge wie damals
   const p = o.pos && o.pos[name];
   if (!p) return 0;
   const a = art(S, name);
@@ -317,7 +320,7 @@ function sonderOf(S, o) {
   const out = [];
   for (const a of S.artikel) {
     const p = o.pos && o.pos[a.name];
-    if (p && p.amStueck && a.amStueck && a.name !== OCHS) {
+    if (p && p.amStueck && (a.amStueck || istWade(a, p)) && a.name !== OCHS) {
       const q = qty(S, o, a.name);
       if (!(q > 0) && !(istWade(a, p) && num(p.anzahl) > 0)) continue; // seit 3.7.17: nur Haken ohne Menge → keine leere Zeile
       let w = istWade(a, p) ? 'Wade am Stück' : 'am Stück';
@@ -356,6 +359,7 @@ const mindestStueck = (min, kg) => min > 0 && min < kg * 0.8 ? min : kg * 0.8;
 function ganzStueckKg(S, tierName, artName, teil) {
   const t0 = tierName && tierName !== 'Warteliste' ? tier(S, tierName) : null, typ = t0 && t0.typ ? t0.typ : 'Rind';
   if (artName === BRATEN) {
+    if (teil === WADE_TEIL) { const kg = wadeKg(S, t0 ? t0.name : null); return kg > 0 ? { kg, min: mindestStueck(0, kg) } : null; } // seit 3.7.30
     const x = bratenTeile(S).find(x => x.name === teil); if (!x) return null;
     const g = bratenTeileKg(S, typ), f = t0 && g > 0 ? yieldArt(S, t0, BRATEN) / g : 1;
     const kg = teilKg(x, typ, S) * (f > 0 ? f : 1);
@@ -372,7 +376,10 @@ function ganzWunschFehlt(S, t, ords) {
   const g = bratenTeileKg(S, typ) * nT, fB = g > 0 ? yieldArt(S, t, BRATEN) / g : 1;
   for (const o of ords) for (const s of sonderOf(S, o)) {
     let key, maxN, stKg, txt;
-    if (s.art === BRATEN && s.teil) {
+    if (s.art === BRATEN && s.teil === WADE_TEIL) { // seit 3.7.30: Waden nach Anzahl je Tier, unabhängig von Braten und Beinscheiben
+      key = 'B|' + WADE_TEIL; maxN = wadenJeTier(S) * nT; stKg = yieldArt(S, t, BEIN) / 4 / nT;
+      txt = s.ganz ? `ganze Wade (max. ${fmtNum(maxN)} Stück${t.glieder ? '' : ' je Tier'})` : `Braten aus Wade (max. ca. ${fmtNum(maxN * stKg, 1)} kg)`;
+    } else if (s.art === BRATEN && s.teil) {
       const x = bratenTeile(S).find(x => x.name === s.teil); if (!x) continue;
       key = 'B|' + x.name; maxN = num(x.stueck) * nT; stKg = teilKg(x, typ, S) * fB;
       txt = s.ganz ? `ganzes Stück ${x.name} (max. ${fmtNum(maxN)} Stück)` : `Braten aus ${x.name} (max. ca. ${fmtNum(maxN * stKg, 1)} kg)`;
@@ -447,11 +454,37 @@ function packParse(S, a, txt) {
   const stk = zus.reduce((s, x) => s + (x.stk ? x.n * x.stk : 0), 0);
   const packungen = zus.reduce((s, x) => s + x.n, 0);
   const text = zus.map(x => x.g ? `${fmtNum(x.n)} × ${fmtNum(x.g)} g` : `${fmtNum(x.n)} ${x.n === 1 ? 'Packung' : 'Packungen'} à ${fmtNum(x.stk)} Stück`).join(' + ');
-  return { teile: zus, kg, stk, packungen, text };
+  // seit 3.7.30 (Entscheidung Nutzer 11.12.): Stück und Gramm gemischt („2x4+500“) wird im Formular nicht mehr angenommen (alte Bestellungen bleiben lesbar)
+  const gemischt = zus.some(x => x.stk) && zus.some(x => x.g);
+  return { teile: zus, kg, stk, packungen, text, ...(gemischt ? { gemischt: true } : {}) };
 }
 // seit 3.7.29 (Fehler Nutzer 11.12.): Packungen nur in Stück („3x5“) gelten auch, wenn das Stückgewicht in den Einstellungen inzwischen anders ist
 // (Menge war mit dem alten Stückgewicht gerechnet) – Stückzahl zählt, kg bleibt die gespeicherte Menge
+const PACK_GEMISCHT = 'Stück und Gramm bitte nicht mischen – alles in Stück (z. B. 2x4) oder alles in g (z. B. 2x500+700)';
 const packGilt = (S, a, p) => { if (!p || !p.pack) return null; const r = packParse(S, a, p.pack); if (!r || r.fehler) return null; if (Math.abs(r.kg - num(p.menge)) < 0.006) return r; return r.teile.every(x => x.stk) && num(p.menge) > 0 ? Object.assign({}, r, { kg: num(p.menge) }) : null; };
+// seit 3.7.30 (Stresstest 11.12.): Packungen einzeln auflisten, damit eine Bestellung in ganzen Packungen geteilt/gekürzt werden kann
+// (vorher blieb „3x5“ an der Bestellung stehen, obwohl ein Teil der Menge verschoben war → Kunde bekam zu viel)
+function packListe(S, a, p) {
+  const r = a && !(a.beutelG > 0) && a.einheit !== 'Stk' ? packGilt(S, a, p) : null; if (!r) return null;
+  const roh = packParse(S, a, p.pack), f = roh.kg > 0 ? r.kg / roh.kg : 1, jeStkG = num(a.stueckG), l = [];
+  for (const x of r.teile) for (let i = 0; i < x.n; i++) l.push({ g: x.g || 0, stk: x.stk || 0, kg: (x.g ? x.g : x.stk * jeStkG) / 1000 * f });
+  return l;
+}
+function packSchreiben(l) {
+  const zus = [];
+  for (const x of l) { const y = zus.find(q => q.g === x.g && q.stk === x.stk); if (y) y.n++; else zus.push({ n: 1, g: x.g, stk: x.stk }); }
+  return zus.map(x => x.g ? `${x.n}x${x.g}g` : `${x.n}x${x.stk}Stk`).join('+');
+}
+// die letzten m Packungen abtrennen: { bleibt: {pack, menge, stk, n}, weg: {…} }
+function packTeilen(S, a, p, m) {
+  const l = packListe(S, a, p); if (!l) return null;
+  m = Math.max(0, Math.min(l.length, Math.round(num(m))));
+  const b = l.slice(0, l.length - m), w = l.slice(l.length - m), nurStk = l.every(x => x.stk);
+  const teil = x => ({ pack: packSchreiben(x), menge: r3(x.reduce((s, y) => s + y.kg, 0)), stk: x.reduce((s, y) => s + y.stk, 0), n: x.length });
+  const bleibt = teil(b), weg = teil(w);
+  if (nurStk && b.length) bleibt.menge = r3(num(p.menge) - weg.menge); // Summe bleibt genau die gespeicherte Menge
+  return { bleibt, weg, nurStk };
+}
 // Portionierung: [{art, anzahl, g, text, kg}]
 function portionenOf(S, o) {
   const out = [];
@@ -522,12 +555,21 @@ function preiseAbgleichen(S, heute = todayISO()) {
 // 3.7.14: nach Änderungen an Preisen, Stückgewichten oder Genusspaket die automatischen Bestellwerte der noch nicht abgeholten
 // Bestellungen neu rechnen (vorher zeigte z. B. das Abholfenster den alten Betrag)
 function werteAuffrischen(S) {
-  for (const o of S.bestellungen || []) if (o && o.endAuto && (o.status || 'offen') !== 'abgeholt' && !(tier(S, o.tier) || {}).archiv) wertAktualisieren(S, o);
+  for (const o of S.bestellungen || []) if (o && o.endAuto && (o.status || 'offen') === 'offen' && !(tier(S, o.tier) || {}).archiv) wertAktualisieren(S, o); // seit 3.7.30: Wert gepackter Bestellungen bleibt
 }
 function preislisteAus(S, ab) { return { ab, preise: Object.fromEntries(S.artikel.map(a => [a.name, num(a.preis)])), preisPaketKg: num(S.settings.preisPaketKg), preisVakPaket: num(S.settings.preisVakPaket) }; }
 // Abgeholte Bestellungen und Bestellungen archivierter Tiere behalten ihren Schätzpreis (o.preisFest) –
 // spätere Preisänderungen verfälschen weder Archiv noch Statistik
-function preisFestsetzen(S, o) { delete o.preisFest; o.preisFest = schaetzpreis(S, o); return o.preisFest; }
+// seit 3.7.30 (Stresstest 11.12.): zusammen mit dem Preis auch Bestelltext und Menge je Artikel festhalten (o.fest) – spätere Änderungen
+// an Stückgewicht, Beutelgröße oder Tiergewicht ändern alte Bestellungen nicht mehr. o.fest gilt nur zusammen mit o.preisFest.
+function preisFestsetzen(S, o) {
+  delete o.preisFest; delete o.fest; o.preisFest = schaetzpreis(S, o);
+  const kg = {}; for (const a of S.artikel) { const q = qty(S, o, a.name); if (q > 0) kg[a.name] = q; }
+  const text = bestellText(S, Object.assign({}, o, { preisFest: null }));
+  o.fest = { text, kg };
+  return o.preisFest;
+}
+const ohneFest = o => o && o.fest ? Object.assign({}, o, { fest: null }) : o;
 const preisBleibtFest = (S, o) => (o.status || 'offen') === 'abgeholt' || !!(tier(S, o.tier) || {}).archiv;
 // Schätzpreis wie Spalte AC – mit der Preisliste, die am Abholtermin gilt
 function schaetzpreis(S, o) {
@@ -564,12 +606,13 @@ function gewogenerWert(S, o) {
 // 3.7.14: bei „abgeholt“ bleibt der Wert stehen (Preisänderungen danach ändern ihn nicht mehr) – außer neu = true (Gewogenes/Artikel geändert, gerade abgeholt)
 function wertAktualisieren(S, o, neu) {
   if (!o || (has(o.endbetrag) && !o.endAuto)) return;
-  if (!neu && (o.status || 'offen') === 'abgeholt' && has(o.endbetrag)) return;
+  if (!neu && (o.status || 'offen') !== 'offen' && has(o.endbetrag)) return; // seit 3.7.30 (Entscheidung Nutzer 11.12.): schon ab „gepackt“ fest
   const w = gewogenerWert(S, o);
   if (w === null) { o.endbetrag = null; delete o.endAuto; } else { o.endbetrag = w; o.endAuto = true; }
 }
 // Bestelltext wie Spalte AJ
 function bestellText(S, o) {
+  if (o.fest && has(o.fest.text) && has(o.preisFest)) return o.fest.text; // seit 3.7.30: abgeholt/Archiv = Text wie damals
   const t = [];
   if (num(o.pakete) > 0) t.push(`${fmtNum(o.pakete)}x Genusspaket${num(o.pakVak) > 0 ? ` (${fmtNum(o.pakVak)} vakuumiert)` : ''}`);
   for (const a of S.artikel) {
@@ -604,7 +647,8 @@ function formFehler(S, o) {
     const p = o.pos && o.pos[a.name];
     if (!p) continue;
     const m = num(p.menge), an = num(p.anzahl), g = num(p.g);
-    if (p.pack) { const r = packParse(S, a, p.pack); if (r && r.fehler) f.push(`${a.name} – Packungen: ${r.fehler} (Beispiele: 2x500+2x700, 1500+1700, 4+4 Stk)`); }
+    if (p.pack) { const r = packParse(S, a, p.pack); if (r && r.fehler) f.push(`${a.name} – Packungen: ${r.fehler} (Beispiele: 2x500+2x700, 1500+1700, 4+4 Stk)`);
+      else if (r && r.gemischt) { const altO = o.nr ? S.bestellungen.find(x => x.nr === o.nr) : null, altP = altO && altO.pos && altO.pos[a.name]; if (!(altP && altP.pack === p.pack)) f.push(`${a.name} – Packungen: ${PACK_GEMISCHT}`); } }
     if (m > 0 && an > 0 && g > 0 && Math.abs(an * g / 1000 - m) > 0.01)
       f.push(`${a.name}: ${fmtNum(an)} × ${fmtNum(g)} g = ${fmtNum(an * g / 1000, 3)} kg, eingetragen sind aber ${fmtNum(m, 3)} kg`);
     if (istWade(a, p) && !(an > 0)) f.push(`${a.name} am Stück (Wade): bitte die Anzahl Waden eintragen`);
@@ -671,7 +715,9 @@ const sortNr = list => list.slice().sort((a, b) => a.nr - b.nr);
 // (neue Bestellung, Tier geändert, von der Warteliste geholt). Ohne rang gilt die Bestell-Nr.
 const rangVon = o => has(o.rang) ? num(o.rang) : num(o.nr);
 const ordersOfTier = (S, tierName) => S.bestellungen.filter(o => o.tier === tierName && o.name).sort((a, b) => rangVon(a) - rangVon(b) || a.nr - b.nr);
-const nextNr = S => S.bestellungen.reduce((m, o) => Math.max(m, o.nr), 0) + 1;
+// seit 3.7.30 (Stresstest 11.12.): höchste je vergebene Nummer merken (S.letzteNr) – nach dem Löschen der neuesten Bestellung wurde ihre Nummer wieder vergeben
+const nextNr = S => S.bestellungen.reduce((m, o) => Math.max(m, o.nr), num(S.letzteNr)) + 1;
+const nrVergeben = S => { const n = nextNr(S); S.letzteNr = n; return n; };
 const nextRang = S => S.bestellungen.reduce((m, o) => Math.max(m, rangVon(o)), 0) + 1;
 
 // ---------- Bestellung teilen ----------
@@ -687,7 +733,14 @@ function teilZeilen(S, o) {
     // eingetragene Sonderwünsche bleiben bei dieser Bestellung → diese Menge muss hier bleiben
     const res = (o.sonder || []).filter(s => s && s.art === a.name).reduce((t, s) => t + num(s.menge), 0);
     let r;
-    if (eh === 'kg' && num(p.anzahl) > 0 && !(num(p.menge) > 0)) {
+    const pl = eh === 'kg' ? packListe(S, a, p) : null;
+    if (pl && pl.length) { // seit 3.7.30: mit Packungen bestellt → nur in ganzen Packungen teilen
+      const x0 = pl[0], gleich = pl.every(x => x.g === x0.g && x.stk === x0.stk), nurStk = pl.every(x => x.stk);
+      r = { key: a.name, text: a.name, bestellt: pl.length, einheit: gleich ? (x0.g ? `Pack. à ${fmtNum(x0.g)} g` : `Pack. à ${fmtNum(x0.stk)} Stk`) : 'Packungen', ganz: true, feld: 'pack',
+        packText: nurStk ? `${fmtNum(pl.reduce((s, x) => s + x.stk, 0))} Stk` : packGilt(S, a, p).text };
+      r.max = r.bestellt;
+      if (res > 0) { let kg = q; r.max = 0; for (let i = pl.length - 1; i >= 0; i--) { kg -= pl[i].kg; if (kg + 1e-9 < res) break; r.max++; } }
+    } else if (eh === 'kg' && num(p.anzahl) > 0 && !(num(p.menge) > 0)) {
       const g = num(p.g) > 0 ? num(p.g) : 0;
       const jeStk = q / num(p.anzahl);
       r = { key: a.name, text: a.name, bestellt: num(p.anzahl), einheit: g ? `× ${fmtNum(g)} g` : 'Stück', ganz: true, feld: 'anzahl' };
@@ -743,7 +796,7 @@ function bestellungTeilen(S, o, mengen, ziel) {
   if (!teilBleibtEtwas(S, o, mengen)) return null;
   const z = teilZeilen(S, o);
   const wurzel = o.teilVon || o.nr; // Rest bekommt die Nummer mit Zusatz: 112-2, 112-3 … (seit 3.5, Wunsch Nutzer)
-  const neu = { nr: nextNr(S), teilVon: wurzel, teilNr: naechsteTeilNr(S, wurzel), rang: nextRang(S), eingang: o.eingang, tier: ziel, name: o.name, frueher: !!o.frueher, wunsch: '', tel: o.tel, mail: o.mail, weg: o.weg, notiz: '', packNotiz: [o.packNotiz || '', `Teil von Nr. ${nrText(o)}`].filter(Boolean).join('\n'), pakete: 0, pakVak: 0, tuetenManuell: null, pos: {}, sonder: [], endbetrag: null, status: 'offen' };
+  const neu = { nr: nrVergeben(S), teilVon: wurzel, teilNr: naechsteTeilNr(S, wurzel), rang: nextRang(S), eingang: o.eingang, tier: ziel, name: o.name, frueher: !!o.frueher, wunsch: '', tel: o.tel, mail: o.mail, weg: o.weg, notiz: '', packNotiz: [o.packNotiz || '', `Teil von Nr. ${nrText(o)}`].filter(Boolean).join('\n'), pakete: 0, pakVak: 0, tuetenManuell: null, pos: {}, sonder: [], endbetrag: null, status: 'offen' };
   let bewegt = 0;
   for (const r of z) {
     const m = teilRunden(r, mengen[r.key]);
@@ -759,7 +812,11 @@ function bestellungTeilen(S, o, mengen, ziel) {
     }
     const p = o.pos[r.key];
     const np = neu.pos[r.key] = { menge: null, anzahl: null, g: p.g || null, amStueck: !!p.amStueck, vak: istVak(p) };
-    if (r.feld === 'anzahl') { np.anzahl = m; p.anzahl = r3(num(p.anzahl) - m); if (!(p.anzahl > 0)) delete o.pos[r.key]; }
+    if (r.feld === 'pack') { // seit 3.7.30: ganze Packungen wandern, Packungs-Angabe und Menge stimmen in beiden Bestellungen
+      const t = packTeilen(S, art(S, r.key), p, m);
+      np.menge = t.weg.menge; np.pack = t.weg.pack;
+      if (t.bleibt.n > 0) { p.menge = t.bleibt.menge; p.pack = t.bleibt.pack; } else delete o.pos[r.key];
+    } else if (r.feld === 'anzahl') { np.anzahl = m; p.anzahl = r3(num(p.anzahl) - m); if (!(p.anzahl > 0)) delete o.pos[r.key]; }
     else { np.menge = m; p.menge = r3(num(p.menge) - m); if (!(p.menge > 0)) delete o.pos[r.key]; }
   }
   if (!bewegt) return null;
@@ -896,7 +953,7 @@ function fleischBilanz(S, t, ords) {
     else { got = Math.min(want, Math.max(0, topf[name])); topf[name] -= got; }
     const r = resv[o.nr + '|' + name] = resv[o.nr + '|' + name] || { want: 0, got: 0 }; r.want += want; r.got += got;
   }
-  let pakCum = 0;
+  let pakCum = 0, wadeSumme = 0;
   const nen = (num(S.settings.nenner) > 0 ? num(S.settings.nenner) : 16) * topfN(t);
   for (const o of ords) {
     const f = {};
@@ -910,10 +967,10 @@ function fleischBilanz(S, t, ords) {
     let bratenBug = 0;
     const bw = Math.min(bugWunsch(S, o), qty(S, o, BRATEN));
     if (bw > 0) { bratenBug = Math.min(bw, Math.max(0, bug)); bug -= bratenBug; bugFuerBraten += bratenBug; }
-    // Braten aus der Wade (seit 3.7.11): kommt ausgebeint aus den Beinscheiben, nicht aus der Keule
+    // Braten aus der Wade: eigenes Stück, nicht aus der Keule
     let bratenWade = 0;
     const ww = Math.min(wadeWunsch(S, o), Math.max(0, qty(S, o, BRATEN) - bratenBug));
-    if (ww > 0) { const fa = wadeFleisch(S), b = Math.min(ww / fa, Math.max(0, topf[BEIN] || 0)); if (topf[BEIN] !== undefined) topf[BEIN] -= b; beinFuerWade += b; bratenWade = b * fa; if (ww - bratenWade > 0.001) f[BRATEN] = (f[BRATEN] || 0) + ww - bratenWade; }
+    if (ww > 0) { bratenWade = ww; wadeSumme += ww; } // seit 3.7.30: Wade zählt weder zu den Beinscheiben noch zur Braten-Ausbeute (Grenze: Anzahl je Tier, ganzWunschFehlt)
     for (const name of Object.keys(topf)) {
       let q = qty(S, o, name) + (name === HACK ? -(hs.sied + hs.mager) : name === SIED ? hs.sied : 0);
       if (!(q > 0)) continue;
@@ -956,7 +1013,8 @@ function fleischBilanz(S, t, ords) {
   // 3.7.13: Bug, der zu Gulasch wird, steht dem Hack nicht mehr zur Verfügung; Gulasch zählt nur den Braten, der wirklich zu Gulasch wird
   // (vorher die ganze Reserve, obwohl der Braten unverändert blieb – Mengenprüfung zählte dasselbe Fleisch doppelt)
   kap[HACK] = hack.ausbeuteMitGulasch + braten.bugKg - bugFuerBraten - bugMager - gulAusBug + sied.reserve;
-  kap[BRATEN] = braten.ausbeute - bugInsHack - gul.ausBraten - roulAusUs;
+  kap[BRATEN] = braten.ausbeute - bugInsHack - gul.ausBraten - roulAusUs + wadeSumme; // Waden kommen zur Braten-Ausbeute dazu (seit 3.7.30)
+  braten.wade = wadeSumme;
   if (roulAusUs > 0.001) kap[ROUL] = yieldArt(S, t, ROUL) + roulAusUs;
   if (beinFuerWade > 0.001) kap[BEIN] = yieldArt(S, t, BEIN) - beinFuerWade;
   if (gul.ausBraten > 0.001) kap[GULASCH] = gul.ausbeute - gul.insHack + gul.ausBraten;
@@ -991,7 +1049,7 @@ function mengencheckT(S, t) {
   const out = {};
   const ords = ordersOfTopf(S, t);
   const bil = fleischBilanz(S, t, ords), gw = ganzWunschFehlt(S, t, ords);
-  const maxW = (has(S.settings.maxWaden) ? num(S.settings.maxWaden) : 4) * topfN(t);
+  const maxW = wadenJeTier(S) * topfN(t);
   let waden = 0;
   for (const o of ords) {
     const f = Object.keys(bil.fehlt[o.nr] || {});
@@ -1032,7 +1090,12 @@ function fehlDetail(S, o) {
     const a = art(S, r.key), p = kopie.pos[r.key];
     const q = qty(S, kopie, r.key), fe = Math.min(q, fe0), v = Math.max(0, q - fe);
     const z = { art: r.key, bestelltKg: q, fehltKg: fe, verfuegbarKg: v, feld: r.feld };
-    if (r.feld === 'anzahl') {
+    if (r.feld === 'pack') { // seit 3.7.30: so viele ganze Packungen, wie noch reichen
+      const pl = packListe(S, a, p); let kg = 0, k = 0;
+      while (k < pl.length && kg + pl[k].kg <= v + 1e-9) { kg += pl[k].kg; k++; }
+      z.packBestellt = pl.length; z.packVerf = k; z.neu = k;
+      if (pl.every(x => x.stk)) { z.stkBestellt = pl.reduce((s, x) => s + x.stk, 0); z.stkVerf = pl.slice(0, k).reduce((s, x) => s + x.stk, 0); z.stkText = 'Stück'; }
+    } else if (r.feld === 'anzahl') {
       const je = q / num(p.anzahl);
       z.stkBestellt = num(p.anzahl); z.stkVerf = je > 0 ? Math.floor(v / je + 1e-9) : 0; z.neu = z.stkVerf;
       z.stkText = num(p.g) > 0 ? `× ${fmtNum(p.g)} g` : 'Stück';
@@ -1047,7 +1110,7 @@ function fehlDetail(S, o) {
   for (const [k, fe] of Object.entries(f)) if (fe > 0.001 && !zeilen.some(z => z.art === k)) sonst.push(`${k} −${fmtNum(fe, 1)} kg${k === SIED ? ' (für fettiges Hack)' : ''}`);
   if (bil.pakUeber[key]) sonst.push('Genusspakete (' + bil.pakUeber[key].join(', ') + ')');
   sonst.push(...(ganzWunschFehlt(S, t, ords)[key] || []));
-  const maxW = (has(S.settings.maxWaden) ? num(S.settings.maxWaden) : 4) * topfN(t);
+  const maxW = wadenJeTier(S) * topfN(t);
   let waden = 0;
   for (const x of ords) {
     const pw = x.pos && x.pos[BEIN], w = istWade(art(S, BEIN), pw) ? num(pw.anzahl) : 0;
@@ -1273,7 +1336,7 @@ function probeStueckFehler(S, P, r) {
   const nen = (num(S.settings.nenner) > 0 ? num(S.settings.nenner) : 16) * P.namen.length;
   const pak = P.best.reduce((s, o) => s + num(o.pakete), 0);
   if (pak > nen) f.push(`${fmtNum(pak)} Genusspakete (höchstens ${fmtNum(nen)})`);
-  const maxW = (has(S.settings.maxWaden) ? num(S.settings.maxWaden) : 4) * P.namen.length;
+  const maxW = wadenJeTier(S) * P.namen.length;
   const waden = P.best.reduce((s, o) => { const p = o.pos && o.pos[BEIN]; return s + (istWade(art(S, BEIN), p) ? num(p.anzahl) : 0); }, 0);
   if (waden > maxW) f.push(`${fmtNum(waden)} Waden am Stück (höchstens ${fmtNum(maxW)})`);
   // ganze Stücke nach Anzahl (z. B. 3 ganze Filets bei 2 je Tier) – auch bei sehr schwerem Tier
@@ -1813,7 +1876,7 @@ function metzgerauftrag(S, tierName, hackKisteKg) {
     separat.push({ nr: o.nr, nrT: nrText(o), name: o.name, art: s.art, kiste: sk ? sk.nr : null, // ganze Stücke ohne Gewicht (seit 3.2.4, Wunsch Nutzer): der Metzger gibt das ganze Stück, das Gewicht ist nur eine Schätzung
       menge: s.ganz ? s.ganz + ' Stück' : has(s.menge) ? (s.ca ? 'ca. ' + fmtNum(s.menge, 1) : fmtNum(s.menge, 3)) + ' ' + (a ? a.einheit : '') : '', hinweis: s.wunsch });
   }
-  const waden = ords.reduce((s, o) => { const p = o.pos && o.pos[BEIN]; return s + (istWade(art(S, BEIN), p) ? num(p.anzahl) : 0); }, 0);
+  const waden = ords.reduce((s, o) => { const p = o.pos && o.pos[BEIN]; return s + (istWade(art(S, BEIN), p) ? num(p.anzahl) : 0) + sonderOf(S, o).filter(x => x.art === BRATEN && x.teil === WADE_TEIL).reduce((z, x) => z + num(x.ganz), 0); }, 0);
   const ochsB = ords.reduce((s, o) => s + qty(S, o, OCHS), 0);
   // Ochsenschwanz: nur „am Stück“ bestellte bleiben ganz (Zeile im Metzgerauftrag), alle anderen schneidet der Metzger wie gewohnt
   const ochsGanzListe = ords.filter(o => qty(S, o, OCHS) > 0 && ochsGanz(S, o)).map(o => ({ nr: o.nr, nrT: nrText(o), name: o.name, stk: qty(S, o, OCHS) }));
@@ -1913,6 +1976,18 @@ function kommEntfernen(S, o, arten) {
   return n;
 }
 // ganze Bestellung auf ein anderes Ziel (Tier, Termin ohne Tier, Warteliste) – Nummer bleibt (seit 3.7.11 auch beim Kommissionieren)
+// seit 3.7.30 (Stresstest 11.12.): Bestellung im Formular auf „offen“ und auf ein anderes Tier/einen anderen Termin gelegt →
+// Gewogenes vom alten Tier verwerfen wie bei „Ganz auf anderen Termin“ (vorher standen beim neuen Tier alle Zeilen schon auf erledigt).
+// alt = gespeicherte Fassung (noch beim alten Tier), o = Formular-Fassung. Gleiche Abholung (Topf) = gleiche Kisten → nichts verwerfen.
+function formUmzugAufraeumen(S, alt, o) {
+  if (!alt || (o.status || 'offen') !== 'offen' || zielVon(alt) === zielVon(o)) return false;
+  const tA = tier(S, alt.tier);
+  if (tA && !tA.archiv && abholGruppe(S, alt.tier).some(n => sameText(n, o.tier))) return false;
+  const hatte = !!(alt.komm && Object.keys(alt.komm).length);
+  kommEntfernen(S, alt);
+  delete o.komm; delete o.innOk; delete o.hackOk; delete o.spaeter; delete o.fehltBeimPacken;
+  return hatte;
+}
 function bestellungVerschieben(S, o, ziel) {
   kommEntfernen(S, o);
   o.lagerOrt = ''; o.lagerPlatz = ''; delete o.innOk; delete o.hackOk;
@@ -1920,6 +1995,27 @@ function bestellungVerschieben(S, o, ziel) {
   if (!preisBleibtFest(S, o)) delete o.preisFest;
   terminBinden(S);
   return o;
+}
+// Gepackte, nicht abgeholte Bestellung auflösen (seit 3.7.30, Wunsch Nutzer 11.12.: Kunde kommt nicht oder überlegt es sich anders).
+// ziel leer = Bestellung löschen, sonst neu terminieren (wieder offen, Nummer bleibt). Die gepackte Ware geht an den Hofladen:
+// Tier noch nicht abgeschlossen → sie zählt wieder als Rest in den Kisten (kommt beim „Tier abschließen“ zum Hofladen);
+// Tier schon abgeschlossen → sie wird sofort unter Hofladen eingetragen (mit den gewogenen Mengen). Ergebnis: Anzahl Hofladen-Einträge.
+function bestellungAufloesen(S, o, ziel) {
+  const t = tier(S, o.tier), archiv = !!(t && t.archiv); let n = 0;
+  if (archiv) {
+    for (const e of Object.values(o.komm || {})) {
+      const a = e && e.art ? art(S, e.art) : null; if (!a) continue;
+      const stkEh = e.einheit === 'Stk', kg = num(e.kg), stk = num(e.stk);
+      const rest = stkEh ? (stk || num(e.soll)) : r3(kg || num(e.soll));
+      if (!(rest > 0)) continue;
+      S.hofladen.push({ datum: todayISO(), tier: t.name, kiste: 'Nr. ' + nrText(o), art: e.art, rest, einheit: stkEh ? 'Stk' : 'kg', ...(stk && !stkEh ? { stk } : {}), ...(stkEh && kg ? { kg } : {}), paeckchen: true }); n++;
+    }
+    delete o.komm; // Statistik des abgeschlossenen Tiers bleibt (die Ware gab es ja)
+  }
+  if (!ziel) { kommEntfernen(S, o); S.letzteNr = Math.max(num(S.letzteNr), num(o.nr)); S.bestellungen = S.bestellungen.filter(x => x !== o); return n; }
+  statusSetzen(S, o, 'offen'); delete o.spaeter;
+  bestellungVerschieben(S, o, ziel);
+  return n;
 }
 // Innereien wie Hack (seit 3.4.4, Wunsch Nutzer): Häkchen auf dem Innereien-Zettel = dort verpackt, liegt am Lagerplatz Innereien;
 // die Pick-Zeile wird beim Kommissionieren eigenständig abgehakt (vorher waren beide gekoppelt → Zeile stand schon auf erledigt)
@@ -2242,7 +2338,7 @@ function handZuteilungRoh(S, tierName) {
     const frei = k => kap(k) - (stw ? proZeile[k.id].stk : proZeile[k.id].kg);
     for (const b of bedarfe) {
       const genommen = new Set(Object.entries(b.o.komm || {}).filter(([key, e]) => /^\d+\|/.test(key) && e && e.art === a.name).map(([key]) => +key.split('|')[0]));
-      const darf = k => !k.leer || genommen.has(k.nr) || k.leerBei === b.o.nr;
+      const darf = k => (!k.leer || genommen.has(k.nr) || k.leerBei === b.o.nr) && (k.teil !== WADE_TEIL || b.teil === WADE_TEIL || genommen.has(k.nr)); // seit 3.7.30: Waden-Kiste nur für Waden
       const rang = k => (genommen.has(k.nr) || (k.leer && k.leerBei === b.o.nr) ? 2 : 0) + (b.teil && k.teil === b.teil ? 1 : 0);
       const kand = ks.filter(darf).sort((x, y) => rang(y) - rang(x));
       let rest = stw ? b.stk : b.kg;
@@ -2967,7 +3063,7 @@ function leererStand() {
   return S0;
 }
 function bewegungsdatenLeeren(S, mitKunden) {
-  S.bestellungen = []; S.tiere = []; S.termine = []; S.kisten = []; S.hofladen = []; S.metzgerManuell = {}; S.packplaene = {};
+  delete S.letzteNr; S.bestellungen = []; S.tiere = []; S.termine = []; S.kisten = []; S.hofladen = []; S.metzgerManuell = {}; S.packplaene = {};
   if (mitKunden) S.kunden = [];
 }
 // Teilstück „Bug (dickes Bugstück & Schaufelstück)“ in Bug + Bugblatt (Schaufelstück) trennen (seit 3.7.11)
@@ -3078,7 +3174,30 @@ function standPruefen(x) {
     x.settings.preislisten = [preislisteAus(x, ab)];
   }
   preiseAbgleichen(x);
-  (x.bestellungen || []).forEach(o => { if (!has(o.preisFest) && o.name && preisBleibtFest(x, o)) preisFestsetzen(x, o); });
+  (x.bestellungen || []).forEach(o => { if ((!has(o.preisFest) || !o.fest) && o.name && preisBleibtFest(x, o)) { const pf = o.preisFest; preisFestsetzen(x, o); if (has(pf)) o.preisFest = pf; } }); // 3.7.30: o.fest nachtragen, alter fester Preis bleibt
+  // seit 3.7.30: Wade läuft als Braten. „Beinscheiben am Stück“ wird abgeschaltet; offene, noch nicht gewogene Bestellungen damit werden
+  // umgestellt (Braten, Teilstück Wade, am Stück). Gepackte/abgeholte bleiben, wie sie sind.
+  if (!x.settings.wade3730) {
+    const b = (x.artikel || []).find(a => a.name === BEIN);
+    if (b && b.amStueck) for (const o of x.bestellungen || []) {
+      const p = o && o.pos && o.pos[BEIN]; if (!p || !p.amStueck || !(num(p.anzahl) > 0)) continue;
+      if ((o.status || 'offen') !== 'offen' || (o.komm && Object.keys(o.komm).length) || (tier(x, o.tier) || {}).archiv) continue;
+      o.sonder = o.sonder || [];
+      if (o.sonder.some(s => s && s.art === BRATEN && s.zeile && num(s.ganz) > 0)) continue;
+      const n = Math.round(num(p.anzahl)), kg = wadeKg(x, o.tier), br = o.pos[BRATEN];
+      if (!br) { o.pos[BRATEN] = { menge: null, anzahl: n, g: null, vak: p.vak !== false }; o.sonder.push({ zeile: true, art: BRATEN, menge: r3(n * kg), wunsch: '', teil: WADE_TEIL, ganz: n }); }
+      else {
+        const q = qty(x, o, BRATEN);
+        if (!(num(br.menge) > 0) || br.pack) o.packNotiz = [o.packNotiz || '', `Braten war: ${(portionOf(x, o, BRATEN) || { text: fmtNum(q, 3) + ' kg' }).text}, dazu ${n === 1 ? '1 Wade' : n + ' Waden'} am Stück`].filter(Boolean).join('\n');
+        br.menge = r3(q + n * kg); br.anzahl = null; br.g = null; delete br.pack;
+        o.sonder.push({ art: BRATEN, menge: r3(n * kg), wunsch: '', teil: WADE_TEIL, ganz: n });
+      }
+      delete o.pos[BEIN];
+    }
+    if (b) b.amStueck = false;
+    if (!has(x.settings.maxWaden) || num(x.settings.maxWaden) === 4) x.settings.maxWaden = 2;
+    x.settings.wade3730 = true;
+  }
   // Version 1.9.3: Archiv ist Archiv – Stand archivierter Tiere einmalig festhalten (falls noch nicht geschehen)
   (x.tiere || []).forEach(t => { if (t.archiv && !t.archivStand) archivStandFesthalten(x, t); });
   return x;
@@ -3087,7 +3206,7 @@ function standPruefen(x) {
 if (typeof module !== 'undefined') module.exports = {
   direktAbgeholt, autoStapel, kisteStellen, autoGepackt, autoGepacktSetzen, usRouladen, usRouladenSetzen, kistenOhnePlatz, autoSperrFelder, kommReihenfolge, umstellenUebernehmen, vakStandard, spaeterSetzen, spaeterOffen, spaeterArtikel, beimAbholenDazu, platzText, num, has, r1, r2, r3, roundUp, fmtNum, fmtIn, fmtKg, fmtEur, fmtDate, parseDate, todayISO, sameText,
   art, einheitForm, istOrgan, statSigNeu, teilBleibtEtwas, sonderAnpassen, ganzMehr, nameKey, bezugstermin, erfassungLuecken, statistikGrund, unvollstaendig, topfGemischt, innPickAbgleich, innOkUmschalten, ausbeuteArtikel, qty, sonderOf, specSum, sonderText, ganzArt, ganzStueckKg, ganzWunschFehlt, bugWunsch, bratenTeile, portionenOf, portionOf, vakArtikel, istVak,
-  nichtVak, packParse, packGilt, schaetzpreis, bestellText, einzelKg, formFehler, ordersOfTier, nextNr, tier, sgRechnung, yieldArt,
+  nichtVak, wadeKg, wadenJeTier, bestellungAufloesen, packParse, packGilt, PACK_GEMISCHT, nrVergeben, ohneFest, packListe, packTeilen, formUmzugAufraeumen, schaetzpreis, bestellText, einzelKg, formFehler, ordersOfTier, nextNr, tier, sgRechnung, yieldArt,
   tierInfo, lagerVorschlag, lagerOrtText, lagerText, zahlungOffen, offeneZahlungen, statusSetzen, lagerNr, lagerPlatzText, anteilVon, teilZeilen, teilFehlmengen, fehlDetail, fehlKgText, teilVorschlag, bestellungTeilen, mengencheckTier, mengencheck, tierVorschlag, wartelistePassend, wartelistePruefung, tierUmbenennen, kundePflegen, kundenStat, kundenVorschlaege, bestellIndex, ANONYM, kundeLetzte, kundenFrist, inaktiveKunden, kundeAnonymisieren,
   mengenpruefung, metzgerauftrag, topfTier, topfAus, topfN, ordersOfTopf, tierAnzeige, kistenKontext, abschlussNamen, mengencheckT, TOPF_SEP, abholGruppe, kistenRows, kistenTiere, SONDERKISTE, kistenZuruecksetzen, kistenGewogenAnzahl, kistenCalc, tierAbschliessen,
   wadeFleisch, wadeWunsch, WADE_TEIL, gulAnteilVon, kommEntfernen, bestellungVerschieben, bugblattTrennen, BUGBLATT, kommissionierung, hackZettel, innereien, packliste, hofladenSummen, leererStand, bewegungsdatenLeeren, standPruefen,

@@ -74,7 +74,7 @@ textarea.feld { min-height: 70px; }
 .formraster { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .formraster .ganz { grid-column: 1 / -1; }
 .check { display: inline-flex; align-items: center; justify-content: center; width: 46px; height: 46px; }
-.check input { width: 26px; height: 26px; accent-color: var(--gruen-d); }
+.check input { width: 32px; height: 32px; accent-color: var(--gruen-d); }
 .stepper { display: flex; align-items: center; gap: 6px; }
 .stepper button { width: 46px; height: 46px; border-radius: 9px; border: 1px solid var(--linie); background: #fff; font-size: 22px; font-weight: 700; }
 .stepper input { width: 70px; text-align: center; }
@@ -393,3 +393,7 @@ td .btn.klein + .btn.klein { margin-left: 0; margin-top: 8px; }
 
 /* 3.7.16: Spalte „Packungen“ im Bestellformular nur auf Antippen */
 .art-tab.ohnepack .packspalte { display: none; }
+
+/* seit 3.7.30 (Stresstest 11.12.): Ankreuzkästchen überall 32 px – besser zu treffen mit nassen Fingern oder Handschuhen */
+input[type=checkbox] { width: 32px; height: 32px; accent-color: var(--gruen-d); }
+@media print { input[type=checkbox] { width: auto; height: auto; } }

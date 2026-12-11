@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.29';
+const APP_VERSION = '3.7.30';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -229,7 +229,7 @@ function viewStart() {
         <td class="r fett" style="font-size:20px">${has(o.endbetrag) ? fmtEur(o.endbetrag) : `<span class="klein">ca.</span> ${fmtEur(schaetzpreis(S, o))}`}</td>
         <td class="klein" style="max-width:260px">${o.packNotiz ? `<div class="packnotiz-k">${esc(o.packNotiz)}</div>` : ''}</td>
         <td>${terminTxtO(o)}</td><td class="klein">${o.gepacktAm ? fmtDate(o.gepacktAm) + (tg ? ` <span class="${gelb ? 'warn' : ''}">(seit ${tg} Tag${tg === 1 ? '' : 'en'})</span>` : '') : ''}</td>
-        <td class="r"><button class="btn haupt" data-act="abgeholtNa" data-nr="${o.nr}">abgeholt …</button></td></tr>`; }).join('')}
+        <td class="r"><button class="btn haupt" data-act="abgeholtNa" data-nr="${o.nr}">abgeholt …</button> <button class="btn klein" data-act="aufloesenNa" data-nr="${o.nr}">kommt nicht …</button></td></tr>`; }).join('')}
       </tbody></table></div><p class="klein" style="margin:6px 0 0">Nicht dabei? Dann ist die Bestellung noch nicht gepackt.</p></div>`;
   }
   // Bezahlung offen: abgeholte Bestellungen, die noch nicht bezahlt sind
@@ -255,7 +255,7 @@ function viewStart() {
   if (!ui.dauerhaft) h += `<div class="hinweis klein">Hinweis: Der dauerhafte Speicher ist noch nicht bestätigt. Bitte die App über „Zum Startbildschirm hinzufügen“ installieren – dann löscht Android die Daten nicht von selbst.</div>`;
   // Zusagen fehlen bei Terminen in den nächsten 21 Tagen
   const ohneZusage = termine(S).filter(x => x.datum >= heute && x.datum <= isoOf(new Date(Date.now() + 21 * 864e5)) && !terminAbgearbeitet(S, x) && (!x.zusageSchlachter || !x.zusageMetzger) && (terminTiere(S, x).length || ordersOfTermin(S, x).length));
-  if (ohneZusage.length) h += `<div class="hinweis"><b>Zusagen fehlen:</b> ${ohneZusage.map(x => `<a href="#/termin/${esc(x.id)}">${fmtDate(x.datum)}</a> – ${[!x.zusageSchlachter ? 'Schlachter' : '', !x.zusageMetzger ? 'Metzger' : ''].filter(Boolean).join(' und ')}`).join(' · ')}</div>`;
+  if (ohneZusage.length) h += `<div class="hinweis"><b>Zusagen fehlen:</b> ${ohneZusage.map(x => `<a class="btn klein" href="#/termin/${esc(x.id)}">${fmtDate(x.datum)}</a> – ${[!x.zusageSchlachter ? 'Schlachter' : '', !x.zusageMetzger ? 'Metzger' : ''].filter(Boolean).join(' und ')}`).join(' · ')}</div>`;
   if (ui.letzteNr) h += `<p class="klein">Zuletzt gespeichert: <a href="#/bestellung/${ui.letzteNr}">Bestellung Nr. ${esc(nrText(S.bestellungen.find(x => x.nr === ui.letzteNr) || { nr: ui.letzteNr }))}</a></p>`;
   h += `<h2>Tiere</h2>`;
   if (!kommende.length) h += `<div class="karte">Noch keine Tiere angelegt. <a href="#/tier/neu">Tier anlegen</a></div>`;
@@ -266,6 +266,23 @@ function viewStart() {
   ui.acts.tier = el => gehe('#/schlachttag/menge?tier=' + encodeURIComponent(el.dataset.t));
   ui.acts.termin = el => gehe('#/termin/' + encodeURIComponent(el.dataset.id));
   ui.acts.zbest = el => gehe('#/bestellung/' + el.dataset.nr);
+  // seit 3.7.30 (Wunsch Nutzer 11.12.): nicht abgeholte Bestellung auflösen – löschen oder neu terminieren, Ware geht an den Hofladen
+  ui.acts.aufloesenNa = async el => {
+    const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return;
+    const t = tier(S, o.tier), archiv = !!(t && t.archiv), zielStd = naechsterTermin(S, zielVon(o)) || 'Warteliste';
+    const { k, werte } = await dialogFelder(`Nr. ${nrText(o)} wird nicht abgeholt`, `<p style="font-size:19px"><b>${esc(o.name)}</b>${o.tel ? ' (' + esc(o.tel) + ')' : ''}${o.lagerOrt ? ' · ' + esc(lagerText(o)) : ''}</p>
+      <p>${esc(bestellText(S, o))}</p>
+      <p class="hinweis">Die gepackte Ware geht an den <b>Hofladen</b>: ${archiv ? 'Sie wird gleich unter „Hofladen“ eingetragen (mit den gewogenen Mengen).' : 'Sie zählt wieder als Rest in den Kisten und kommt beim „Tier abschließen“ zum Hofladen.'}</p>
+      <label class="f" style="margin-bottom:10px">Falls neu terminieren: auf<select class="feld" id="auziel">${teilZielOptionen(o, zielStd, true)}</select></label>
+      <p class="klein">Neu terminieren: Die Bestellung ist dort wieder offen (Nummer bleibt) und wird neu gepackt. Löschen kann nicht rückgängig gemacht werden.</p>`,
+      [{ k: 'x', t: 'Abbrechen' }, { k: 'weg', t: 'Bestellung löschen', cls: 'rot' }, { k: 'neu', t: 'Neu terminieren', cls: 'haupt' }]);
+    if (k !== 'weg' && k !== 'neu') return;
+    const nrT = nrText(o);
+    if (k === 'weg' && !(await frage('Bestellung löschen', `Bestellung Nr. ${esc(nrT)} von <b>${esc(o.name)}</b> wirklich löschen? Die Ware geht an den Hofladen.`, 'Löschen', 'Abbrechen', 'rot'))) return;
+    const ziel = k === 'neu' ? ((werte && werte.auziel) || zielStd) : '';
+    const n = bestellungAufloesen(S, o, ziel); speichern(); render();
+    meldung(k === 'weg' ? `Nr. ${nrT} gelöscht – Ware an den Hofladen${n ? ` (${n} Einträge)` : ''}.` : `Nr. ${nrT} ist jetzt offen bei ${zielText(S, zielVon(o))} – Ware an den Hofladen${n ? ` (${n} Einträge)` : ''}.`);
+  };
   ui.acts.abgeholtNa = async el => { const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return; if (await abholDialog(o)) { ui.abholSuche = ''; speichern(); render(); } };
   const aSuch = $('#abholSuche');
   if (aSuch) {
@@ -317,7 +334,8 @@ function mcheckTabelle(fd) {
 function restMengen(fd) {
   const m = {};
   for (const z of (fd && fd.zeilen) || []) {
-    if (z.stkBestellt !== undefined) m[z.art] = z.stkBestellt - z.stkVerf;
+    if (z.packBestellt !== undefined) m[z.art] = z.packBestellt - z.packVerf; // seit 3.7.30: ganze Packungen
+    else if (z.stkBestellt !== undefined) m[z.art] = z.stkBestellt - z.stkVerf;
     else if (z.btlBestellt !== undefined) m[z.art] = z.btlBestellt - z.btlVerf;
     else m[z.art] = Math.max(0, Math.ceil((z.bestelltKg - z.neu) * 10 - 1e-9) / 10);
   }
@@ -368,6 +386,7 @@ function viewBestellung(nr, q, vorlage) {
   }
   // seit 3.7.28: alte Filet-Bestellung „2 Filet“ (Anzahl ohne g, ohne ganz) im Formular in kg umrechnen (Stückgewicht wie bisher) – gespeichert wird erst mit „Speichern“
   for (const n of GANZ_ZEILE) { const p = o.pos && o.pos[n]; if (p && num(p.anzahl) > 0 && !(num(p.g) > 0) && !(num(p.menge) > 0) && !ganzZeileSonder(o, n)) { const kg = qty(S, o, n); p.menge = kg > 0 ? r3(kg) : null; p.anzahl = null; } }
+  delete o.fest; // seit 3.7.30: im Formular immer mit den echten Feldern rechnen (festgehaltener Text/Menge kommt beim Speichern wieder)
   ui.o = o; ui.formDirty = false; ui.packZeigen = false; ui.formVors = null; clearTimeout(ui.formTimer);
   titel(nr ? `Bestellung Nr. ${nrText(o)}` : 'Neue Bestellung');
   const st = S.settings;
@@ -380,7 +399,7 @@ function viewBestellung(nr, q, vorlage) {
       <td style="width:76px">${kgArt ? `<input class="feld zahl" inputmode="numeric" data-in="pos" data-f="anzahl" value="${has(p.anzahl) ? fmtIn(p.anzahl, 3) : ''}" placeholder="Anz.">` : ''}</td>
       <td style="width:86px">${kgArt ? `<input class="feld zahl" inputmode="numeric" data-in="pos" data-f="g" value="${has(p.g) ? fmtIn(p.g, 0) : ''}" placeholder="g">` : ''}</td>
       <td style="width:96px"><input class="feld zahl${kgArt ? ' auto' : ''}" inputmode="decimal" data-in="pos" data-f="menge" value="${has(p.menge) ? fmtIn(p.menge, 3) : ''}" placeholder="${eh === 'kg' ? 'kg' : eh}"${kgArt ? ' readonly' : ''}></td>
-      <td class="einh">${eh === 'Btl' ? `Btl<br><span class="klein">à ${a.beutelG} g</span>` : eh}</td>
+      <td class="einh">${eh === 'Btl' ? `Btl<br><span class="klein" style="white-space:nowrap">à ${fmtNum(a.beutelG)} g</span>` : eh}</td>
       <td class="packspalte" style="width:150px">${kgArt ? `<input class="feld klein" data-in="pos" data-f="pack" value="${esc(p.pack || '')}" placeholder="${a.name === HACK ? 'z. B. 2x500+700' : a.name === 'Rouladen' ? 'z. B. 4+4 Stk' : ''}"><div class="klein packinfo">${(() => { const r = p.pack ? packParse(S, a, p.pack) : null; return r ? esc(r.fehler || '= ' + r.text) : ''; })()}</div>` : ''}</td>
       <td class="c">${a.amStueck ? `<label class="check"><input type="checkbox" data-in="pos" data-f="amStueck"${p.amStueck ? ' checked' : ''}></label>` : GANZ_ZEILE.includes(a.name) || a.name === BRATEN ? `<label class="check ganzzeile"${ganzZeileMoeglich(o, a.name) ? '' : ' style="display:none"'}><input type="checkbox" data-in="ganzzeile"${ganzZeileSonder(o, a.name) ? ' checked' : ''}></label>` : ''}</td>
       <td class="c"><label class="check"><input type="checkbox" data-in="pos" data-f="vak"${istVak(o.pos[a.name] || { vak: vakStandard(a.name) }) ? ' checked' : ''}></label></td>
@@ -413,7 +432,7 @@ function viewBestellung(nr, q, vorlage) {
         <div class="formraster">
           <label class="f">Wunschtermin <span class="klein">(leer = nächster Termin)</span><input class="feld" type="date" data-in="kopf" data-f="wunsch" value="${esc(o.wunsch)}"></label>
           <label class="f">Abholtermin / Tier<select class="feld" id="tierwahl" data-in="kopf" data-f="tier"></select></label>
-          <label class="zeile ganz" style="gap:10px;align-items:center"><input type="checkbox" data-in="frueher" style="width:26px;height:26px"${o.frueher ? ' checked' : ''}> <b>früher möglich</b> <span class="klein">– Kunde könnte auch früher abholen</span></label>
+          <label class="zeile ganz" style="gap:10px;align-items:center"><input type="checkbox" data-in="frueher" style="width:32px;height:32px"${o.frueher ? ' checked' : ''}> <b>früher möglich</b> <span class="klein">– Kunde könnte auch früher abholen</span></label>
           <div class="ganz klein" id="tierinfo"></div>
         </div>
       </div>
@@ -553,7 +572,7 @@ function viewBestellung(nr, q, vorlage) {
     if (el.type === 'checkbox') p[f] = el.checked;
     else if (f === 'pack') {
       // Packungen frei: Menge daraus berechnen, Anzahl/g leeren
-      const txt = el.value.trim(), r = txt ? packParse(S, a, txt) : null;
+      const txt = el.value.trim(), r0 = txt ? packParse(S, a, txt) : null, r = r0 && r0.gemischt ? { fehler: PACK_GEMISCHT } : r0; // seit 3.7.30: gemischt nicht mehr zulassen
       el.classList.toggle('fehlerfeld', !!(r && r.fehler)); el.title = r && r.fehler ? r.fehler : r ? r.text : '';
       { const pi = el.parentElement.querySelector('.packinfo'); if (pi) { pi.textContent = r ? (r.fehler || '= ' + r.text) : ''; pi.classList.toggle('warn', !!(r && r.fehler)); } }
       if (!txt) delete p.pack;
@@ -650,12 +669,14 @@ function viewBestellung(nr, q, vorlage) {
     const txt = [];
     for (const z of fd.zeilen) {
       const p = o.pos[z.art]; if (!p) continue;
-      if (z.neu > 0) { p[z.feld] = z.neu; if (z.feld === 'anzahl') p.menge = null; delete p.pack; } // Packungs-Angabe passt nach dem Kürzen nicht mehr (seit 3.4.1)
+      const pkT = z.feld === 'pack' && z.neu > 0 ? packTeilen(S, art(S, z.art), p, z.packBestellt - z.neu) : null; // seit 3.7.30: auf ganze Packungen kürzen, Packungs-Angabe bleibt richtig
+      if (pkT) { p.menge = pkT.bleibt.menge; p.pack = pkT.bleibt.pack; }
+      else if (z.neu > 0) { p[z.feld] = z.neu; if (z.feld === 'anzahl') p.menge = null; delete p.pack; } // Packungs-Angabe passt nach dem Kürzen nicht mehr (seit 3.4.1)
       else delete o.pos[z.art];
       const i = S.artikel.findIndex(a => a.name === z.art), tr = $(`.art-tab tbody tr[data-i="${i}"]`);
-      if (tr) { const pf = $('[data-f=pack]', tr), pi = $('.packinfo', tr); if (pf) { pf.value = ''; pf.classList.remove('fehlerfeld'); } if (pi) pi.textContent = ''; }
+      if (tr) { const pf = $('[data-f=pack]', tr), pi = $('.packinfo', tr); if (pf) { pf.value = pkT ? pkT.bleibt.pack : ''; pf.classList.remove('fehlerfeld'); } if (pi) pi.textContent = pkT ? '= ' + packParse(S, art(S, z.art), pkT.bleibt.pack).text : ''; }
       if (tr) { const pp = o.pos[z.art] || {}; for (const f of ['anzahl', 'menge']) { const el = $(`[data-f=${f}]`, tr); if (el) el.value = has(pp[f]) && num(pp[f]) > 0 ? fmtIn(pp[f], 3) : ''; } }
-      txt.push(`${z.art} ${z.neu > 0 ? 'auf ' + fmtNum(z.neu, 1) + (z.feld === 'anzahl' ? ' Stück' : z.btlBestellt !== undefined ? ' Btl' : ' kg') : 'entfernt'}`);
+      txt.push(`${z.art} ${z.neu > 0 ? 'auf ' + fmtNum(z.neu, 1) + (z.feld === 'pack' ? (z.neu === 1 ? ' Packung' : ' Packungen') : z.feld === 'anzahl' ? ' Stück' : z.btlBestellt !== undefined ? ' Btl' : ' kg') : 'entfernt'}`);
     }
     const sw = sonderAnpassen(S, o, fd.zeilen.map(z => z.art)); // seit 3.6: Sonderwünsche passend zur gekürzten Menge
     if (sw.length) $('#sonderliste').innerHTML = o.sonder.map(sonderZeile).join('');
@@ -725,7 +746,7 @@ function sonderZeile(s, i) {
     <button class="btn klein rot" data-act="sonderWeg" data-i="${i}">✕</button></div>
     ${teilAuswahl(S, s.art).length || ganzArt(S, s.art) ? `<div class="zeile" style="flex-wrap:nowrap;margin-bottom:6px;gap:12px;align-items:center">
     ${teilAuswahl(S, s.art).length ? `<select class="feld" style="flex:1;min-width:0" data-in="sonder" data-f="teil" title="Teilstück für den Metzger">${opt('', 'Teilstück egal', !s.teil)}${teilAuswahl(S, s.art).map(n => opt(n, n, s.teil === n)).join('')}</select>` : ''}
-    ${ganzArt(S, s.art) ? `<label style="white-space:nowrap;flex:none;display:inline-flex;align-items:center;gap:6px;height:46px;padding-right:4px"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-in="sonder" data-f="ganz"${num(s.ganz) > 0 ? ' checked' : ''}> ganz</label>` : ''}</div>
+    ${ganzArt(S, s.art) ? `<label style="white-space:nowrap;flex:none;display:inline-flex;align-items:center;gap:6px;height:46px;padding-right:4px"><input type="checkbox" style="width:32px;height:32px;accent-color:var(--gruen-d)" data-in="sonder" data-f="ganz"${num(s.ganz) > 0 ? ' checked' : ''}> ganz</label>` : ''}</div>
     ${num(s.ganz) > 0 ? `<div class="klein" style="margin:-2px 0 6px;color:#777">${(() => { const g = ganzStueckKg(S, (ui.o || {}).tier, s.art, s.teil); return g ? `ganzes Stück je ca. ${fmtNum(g.kg, 1)} kg (mind. ${fmtNum(g.min, 1)} kg) – ${s.zeile ? 'aus „am Stück“ in der Artikelzeile' : 'rechts die Menge passend eintragen'}` : 'bitte das Teilstück wählen'; })()}</div>` : ''}` : ''}
     <div class="zeile" style="flex-wrap:nowrap">
     <select class="feld sonder-sorte" style="width:250px;${s.art === HACK ? '' : 'display:none'}" data-in="sonder" data-f="sorte" title="fettig: zählt zur Hälfte als Siedfleisch · mager: zählt als Bugstück">${opt('', 'Hack normal', !s.sorte)}${opt('fettig', 'besonders fettig (½ Siedfleisch)', s.sorte === 'fettig')}${opt('mager', 'besonders mager (Bugstück)', s.sorte === 'mager')}</select>
@@ -738,7 +759,7 @@ async function bestellungSpeichern(o) {
   const f = formFehler(S, o);
   if (f.length) { fb.innerHTML = `<div class="fehlerbox"><b>Bitte korrigieren – nicht gespeichert:</b><br>${f.map(esc).join('<br>')}</div>`; window.scrollTo(0, 0); return; }
   fb.innerHTML = '';
-  const alt0 = o.nr ? S.bestellungen.find(x => x.nr === o.nr) : null;
+  const alt0 = o.nr ? S.bestellungen.find(x => x.nr === o.nr) : null, altL = ohneFest(alt0); // altL: alte Fassung mit den echten Feldern (seit 3.7.30)
   if (alt0 && (alt0.status || 'offen') !== 'offen' && (o.status || 'offen') === 'offen' && !(await frage('Status zurücksetzen', `Nr. ${nrText(o)} war <b>${esc(alt0.status)}</b> und wird wieder <b>offen</b>.<br><span class="klein">Lagerplatz${alt0.status === 'abgeholt' ? ', Abholdatum und „Bezahlung offen“' : ''} werden dabei gelöscht.</span>`, 'Auf offen setzen', 'Abbrechen', 'rot'))) return;
   // aufräumen
   for (const n of [BRATEN, SIED]) zeilenSonderSync(o, n);
@@ -755,11 +776,11 @@ async function bestellungSpeichern(o) {
   // Artikel geändert, nachdem schon gepackt/abgeholt war (seit 3.7.11, Wunsch Nutzer 27.11.: Tafelspitz aufgeschrieben, Kundin wollte Siedfleisch):
   // Gewogenes der geänderten Artikel verwerfen (sonst zählt es falsch in der Ausbeute-Statistik); Bestellwert rechnet sich seit 3.7.13 aus den Gewichten neu
   let kommWeg = null, artGeaendert = !alt0;
-  if (alt0) artGeaendert = S.artikel.some(a => Math.abs(qty(S, alt0, a.name) - qty(S, o, a.name)) > 1e-6) || num(alt0.pakete) !== num(o.pakete) || num(alt0.pakVak) !== num(o.pakVak);
+  if (alt0) artGeaendert = S.artikel.some(a => Math.abs(qty(S, altL, a.name) - qty(S, o, a.name)) > 1e-6) || num(alt0.pakete) !== num(o.pakete) || num(alt0.pakVak) !== num(o.pakVak);
   if (alt0 && (alt0.status || 'offen') !== 'offen' && (o.status || 'offen') !== 'offen') {
-    const anders = S.artikel.map(a => a.name).filter(n => Math.abs(qty(S, alt0, n) - qty(S, o, n)) > 1e-6);
+    const anders = S.artikel.map(a => a.name).filter(n => Math.abs(qty(S, altL, n) - qty(S, o, n)) > 1e-6);
     const gew = [...new Set(Object.values(o.komm || {}).map(e => e && e.art).filter(n => n && anders.includes(n)))];
-    const neuArt = anders.filter(n => !(qty(S, alt0, n) > 0) && qty(S, o, n) > 0), wegArt = anders.filter(n => qty(S, alt0, n) > 0 && !(qty(S, o, n) > 0));
+    const neuArt = anders.filter(n => !(qty(S, altL, n) > 0) && qty(S, o, n) > 0), wegArt = anders.filter(n => qty(S, altL, n) > 0 && !(qty(S, o, n) > 0));
     const geaendert = anders.filter(n => !neuArt.includes(n) && !wegArt.includes(n));
     if (anders.length) {
       const zeile = (t, l) => l.length ? `<tr><td>${t}</td><td class="fett">${esc(l.join(', '))}</td></tr>` : '';
@@ -786,21 +807,22 @@ async function bestellungSpeichern(o) {
     if (r && r.teil) teilung = r;
     if (zielVon(o) !== zielVorher) auto = false; // in der Meldung bewusst gewählt
   }
-  const neu = !o.nr;
+  const neu = !o.nr; let umzugKomm = false;
   // Mengencheck der anderen Bestellungen dieses Tiers vorher merken (eine neue Bestellung mit Genusspaket hat Vorrang und kann ihnen etwas wegnehmen)
   const vorher = tier(S, o.tier) ? mengencheckTier(S, o.tier) : {};
   // Reihenfolge beim Tier: neu oder Tier gewechselt → hinten anstellen
-  if (neu) { o.nr = nextNr(S); o.rang = nextRang(S); S.bestellungen.push(o); }
+  if (neu) { o.nr = nrVergeben(S); o.rang = nextRang(S); S.bestellungen.push(o); }
   else {
     const i = S.bestellungen.findIndex(x => x.nr === o.nr);
     if (S.bestellungen[i].tier !== o.tier || (S.bestellungen[i].termin || '') !== (o.termin || '')) o.rang = nextRang(S);
+    if (formUmzugAufraeumen(S, S.bestellungen[i], o)) umzugKomm = true; // seit 3.7.30: offen + anderes Tier → Gewogenes vom alten Tier verwerfen
     S.bestellungen[i] = o;
   }
   if (kommWeg) kommEntfernen(S, o, kommWeg);
   // 3.7.14: Artikel geändert → ein alter, von Hand eingetragener Endbetrag passt nicht mehr und wird durch den gewogenen Wert ersetzt;
   // bei „abgeholt“ ohne Artikeländerung bleibt der Wert stehen (z. B. nur Telefonnummer geändert)
   if (artGeaendert && has(o.endbetrag) && !o.endAuto) o.endbetrag = null;
-  wertAktualisieren(S, o, artGeaendert || !!kommWeg || (alt0 && (alt0.status || 'offen') !== (o.status || 'offen'))); // seit 3.7.13: Bestellwert aus den Gewichten (keine Handeingabe)
+  wertAktualisieren(S, o, artGeaendert || !!kommWeg || umzugKomm || (alt0 && (alt0.status || 'offen') !== (o.status || 'offen'))); // seit 3.7.13: Bestellwert aus den Gewichten (keine Handeingabe)
   // bewusst überbelegt: gilt nur für das Tier, bei dem es entschieden wurde, und nur solange es nicht reicht
   if (o.ueberbelegt) { const fdS = passtAufZiel(S, o, zielVon(o)); if (!fdS || fdS.ok) delete o.ueberbelegt; }
   // Bezahlung: nur bei „abgeholt“ (Haken „Bezahlung offen“ im Formular)
@@ -813,7 +835,7 @@ async function bestellungSpeichern(o) {
   if ((o.status || 'offen') === 'gepackt' && !o.gepacktAm) o.gepacktAm = todayISO();
   // Schätzpreis abgeholter/archivierter Bestellungen festhalten (bei Änderung neu berechnet), sonst mit der Preisliste am Abholtermin
   // 3.7.14: fester Preis abgeholter/archivierter Bestellungen nur bei Artikel- oder Statusänderung neu (nicht z. B. bei geänderter Telefonnummer)
-  if (preisBleibtFest(S, o)) { if (artGeaendert || !has(o.preisFest) || !alt0 || (alt0.status || 'offen') !== (o.status || 'offen')) preisFestsetzen(S, o); } else delete o.preisFest;
+  if (preisBleibtFest(S, o)) { if (artGeaendert || !has(o.preisFest) || !alt0 || (alt0.status || 'offen') !== (o.status || 'offen')) preisFestsetzen(S, o); else if (alt0 && alt0.fest) o.fest = alt0.fest; } else delete o.preisFest;
   const kundeNeu = kundePflegen(S, o.name, o.tel, o.mail, o.eingang);
   terminBinden(S); // Sicherheitsnetz (seit 3.6): keine Bestellung bleibt ohne Tier an einem Termin mit Tier
   // Teilbestellung: Rest als eigene Bestellung „Nr-2“ auf den späteren Termin, dort gleich prüfen
@@ -1058,6 +1080,9 @@ function viewTier(name, q) {
     history.replaceState(null, '', '#/tier/' + encodeURIComponent(tt.name)); letzterHash = location.hash; render();
   };
   ui.acts.loeschen = async () => {
+    // seit 3.7.30 (Stresstest 11.12.): nicht löschen, sobald etwas gepackt/abgeholt/gewogen ist oder das Tier abgeschlossen ist
+    { const fertig = S.bestellungen.filter(o => o.tier === t0.name && ((o.status || 'offen') !== 'offen' || (o.komm && Object.keys(o.komm).length))).length;
+      if (fertig || t0.archiv) return void dialog('Tier kann nicht gelöscht werden', `<p>${t0.archiv ? `„${esc(t0.name)}“ ist abgeschlossen (Archiv).` : `Für „${esc(t0.name)}“ ${fertig === 1 ? 'ist schon 1 Bestellung' : `sind schon ${fertig} Bestellungen`} gepackt, gewogen oder abgeholt.`}</p><p class="klein">Sonst gingen Gewichte, Lagerplätze und Statistik verloren.</p>`); }
     const n = S.bestellungen.filter(o => o.tier === t0.name).length;
     if (!(await frage('Tier löschen', `Tier „${esc(t0.name)}“ löschen?${n ? ` ${n} Bestellung(en) bleiben auf dem Abholtermin${t0.abhol ? ' ' + fmtDate(t0.abhol) : ''} (ohne Termin: Warteliste).` : ''} Kisten dieses Tiers werden geleert.`, 'Löschen', 'Abbrechen', 'rot'))) return;
     // Bestellungen bleiben auf dem Abholtermin (seit 3.5) – hat der Termin noch ein Tier (Topf), gehen sie dorthin
@@ -1130,12 +1155,12 @@ async function teilenDialog(nr, komm) {
   const start = teilVorschlag(S, o, hatFehl ? 'fehl' : komm ? 0 : 20);
   const gewogen = komm ? Object.values(o.komm || {}).filter(e => e && e.art) : [];
   const html = `<p>Bestellung Nr. ${nrText(o)} – <b>${esc(o.name)}</b> (jetzt: ${esc(zielText(S, zielVon(o)))}). Die eingetragenen Mengen kommen in eine <b>neue Bestellung Nr. ${esc(String(o.teilVon || o.nr))}-…</b> auf den gewählten Termin, der Rest bleibt hier.</p>
-    ${hatFehl ? `<p class="warn">Reicht nicht: ${Object.entries(fehl).map(([k, v]) => `${esc(k)} ${fmtNum(v, 1)} kg`).join(', ')}</p>` : '<p class="ok">Mengencheck ist ok – Teilen ist trotzdem möglich.</p>'}
+    ${hatFehl ? `<p class="warn">Reicht nicht: ${Object.entries(fehl).map(([k, v]) => `${esc(k)} ${stkBestellt(S, o, k) > 0 ? esc(fehlTextO(S, o, k, v)) : fmtNum(v, 1) + ' kg'}`).join(', ')}</p>` : '<p class="ok">Mengencheck ist ok – Teilen ist trotzdem möglich.</p>'}
     <label class="f" style="margin-bottom:10px">verschieben zu<select class="feld" id="tzziel">${teilZielOptionen(o, zielStd, komm)}</select></label>
     <div class="knopfleiste" style="margin-bottom:8px">${hatFehl ? '<button class="btn klein" data-p="fehl">nur Fehlmenge</button>' : ''}<button class="btn klein" data-p="20">20 %</button><button class="btn klein" data-p="40">40 %</button><button class="btn klein" data-p="50">50 %</button><button class="btn klein" data-p="0">nichts</button></div>
     <table class="tab"><thead><tr><th>Artikel</th><th class="r">bestellt</th><th class="r">verschieben</th><th></th><th class="r">bleibt</th></tr></thead><tbody>
-    ${zeilen.map(r => `<tr data-row="${esc(r.key)}"><td>${esc(r.text)}</td><td class="r">${fmtNum(r.bestellt, 3)}${r.max < r.bestellt ? `<div class="klein">max. ${fmtNum(r.max, 3)}</div>` : ''}${r.sonderRest ? `<div class="klein">${esc(r.sonderRest)}</div>` : ''}</td><td style="width:110px"><input class="feld zahl tz" inputmode="decimal" data-key="${esc(r.key)}" value="${fmtIn(start[r.key] || 0, 3)}"></td><td class="klein">${esc(r.einheit)}</td><td class="r tzb"></td></tr>`).join('')}
-    </tbody></table><p class="klein">${num(o.pakete) > 0 ? `<b>${fmtNum(o.pakete)} ${num(o.pakete) > 1 ? 'Genusspakete bleiben' : 'Genusspaket bleibt'} bei ${esc(o.tier)}</b> – Pakete sind nicht teilbar und haben Vorrang. ` : ''}Stück, Beutel und Portionen werden auf ganze Zahlen gerundet, kg auf 0,1 kg. Sonderwünsche bleiben bei der ursprünglichen Bestellung.</p>${gewogen.length ? `<p class="hinweis klein">Schon gewogen/abgehakt: ${esc([...new Set(gewogen.map(e => e.art))].join(', '))}. Wird von einem dieser Artikel etwas verschoben, gilt seine Zeile wieder als offen (neu wiegen).</p>` : ''}`;
+    ${zeilen.map(r => `<tr data-row="${esc(r.key)}"><td>${esc(r.text)}</td><td class="r">${fmtNum(r.bestellt, 3)}${r.packText ? `<div class="klein">= ${esc(r.packText)}</div>` : ''}${r.max < r.bestellt ? `<div class="klein">max. ${fmtNum(r.max, 3)}</div>` : ''}${r.sonderRest ? `<div class="klein">${esc(r.sonderRest)}</div>` : ''}</td><td style="width:110px"><input class="feld zahl tz" inputmode="decimal" data-key="${esc(r.key)}" value="${fmtIn(start[r.key] || 0, 3)}"></td><td class="klein">${esc(r.einheit)}</td><td class="r tzb"></td></tr>`).join('')}
+    </tbody></table><p class="klein">${num(o.pakete) > 0 ? `<b>${fmtNum(o.pakete)} ${num(o.pakete) > 1 ? 'Genusspakete bleiben' : 'Genusspaket bleibt'} bei ${esc(o.tier)}</b> – Pakete sind nicht teilbar und haben Vorrang. ` : ''}Stück, Beutel, Portionen und Packungen werden auf ganze Zahlen gerundet, kg auf 0,1 kg. Sonderwünsche bleiben bei der ursprünglichen Bestellung.</p>${gewogen.length ? `<p class="hinweis klein">Schon gewogen/abgehakt: ${esc([...new Set(gewogen.map(e => e.art))].join(', '))}. Wird von einem dieser Artikel etwas verschoben, gilt seine Zeile wieder als offen (neu wiegen).</p>` : ''}`;
   const d = $('#dialog');
   let werte = null, ziel = zielStd;
   const bleibt = () => $$('#dialog tbody tr').forEach(tr => {

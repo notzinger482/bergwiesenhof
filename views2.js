@@ -234,7 +234,7 @@ function terminInhalt(x, gl, ords) {
   const vorschlagTyp = !gv ? '' : (gv.rind.mindest && gv.rind.n === 1 && gv.rind.mindest <= gv.rind.std * 1.15) ? 'Rind' : 'Bulle';
   $('#tinhalt').innerHTML = `<div class="spalten2"><div class="karte"><h3 style="margin-top:0">Termin</h3>
       <div class="zeile oben"><label class="f" style="width:200px">Datum<input class="feld" type="date" data-ch="tdatum" value="${esc(x.datum)}"></label><label class="f platz">Notiz<input class="feld" data-ch="tnotiz" value="${esc(x.notiz || '')}"></label></div>
-      <div class="zeile oben" style="margin-top:10px;gap:18px">${[['zusageSchlachter', 'Zusage Schlachter'], ['zusageMetzger', 'Zusage Metzger']].map(([f, t]) => `<label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="zusage" data-f="${f}"${x[f] ? ' checked' : ''}> <b>${t}</b> <span class="klein">${x[f] ? 'am ' + fmtDate(x[f]) : 'offen'}</span></label>`).join('')}</div>
+      <div class="zeile oben" style="margin-top:10px;gap:18px">${[['zusageSchlachter', 'Zusage Schlachter'], ['zusageMetzger', 'Zusage Metzger']].map(([f, t]) => `<label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:32px;height:32px;accent-color:var(--gruen-d)" data-ch="zusage" data-f="${f}"${x[f] ? ' checked' : ''}> <b>${t}</b> <span class="klein">${x[f] ? 'am ' + fmtDate(x[f]) : 'offen'}</span></label>`).join('')}</div>
       <div class="knopfleiste" style="margin-top:10px"><a class="btn haupt" href="#/neu?termin=${encodeURIComponent(x.id)}">+ Bestellung für diesen Termin</a><a class="btn" href="#/bestellungen" data-act="liste">Bestellliste</a>${gl.length ? '' : '<button class="btn rot" data-act="loeschen">Termin löschen</button>'}</div></div>
     <div class="karte"><h3 style="margin-top:0">Tier${gl.length > 1 ? 'e' : ''}</h3>
       ${gl.length ? `<p style="margin-top:0">${gl.map(t => `<a href="#/tier/${encodeURIComponent(t.name)}"><b>${esc(t.name)}</b></a> – ${esc(t.typ)}, ${fmtNum(sgRechnung(S, t))} kg${num(t.sg) ? '' : ' (Standard)'}`).join('<br>')}</p><div class="knopfleiste"><a class="btn" href="#/schlachttag/menge?tier=${encodeURIComponent(gl[0].name)}">Mengenprüfung</a>${ords.length && !ords.some(o => (o.status || 'offen') === 'offen') ? [...new Map(gl.map(t => [abschlussNamen(S, t.name)[0], t.name])).values()].map(abschlussKnopf).join('') : ''}</div>` : `<p class="klein" style="margin-top:0">Noch kein Tier. Vorschlag: <b>${vorschlagTyp}</b> – Mindestgewicht siehe unten.</p>`}
@@ -606,7 +606,7 @@ function tabMetzger(tn, ziel, zeige) {
   else zeige(docMetzger(metzgerauftrag(S, tn)));
   // seit 3.7.18: Haken Unterschale zu Rouladen (bei Überbelegung der Rouladen)
   const usAn = usRouladen(S, topfTier(S, tn));
-  ziel.insertAdjacentHTML('afterbegin', `<div class="karte" style="margin-bottom:12px"><label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="usroul"${usAn ? ' checked' : ''}> <b>Im Zweifel Unterschale zu Rouladen schneiden</b> <span class="klein">(steht dann auf dem Auftrag)</span></label></div>`);
+  ziel.insertAdjacentHTML('afterbegin', `<div class="karte" style="margin-bottom:12px"><label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:32px;height:32px;accent-color:var(--gruen-d)" data-ch="usroul"${usAn ? ' checked' : ''}> <b>Im Zweifel Unterschale zu Rouladen schneiden</b> <span class="klein">(steht dann auf dem Auftrag)</span></label></div>`);
   ui.acts.usroul = el => { usRouladenSetzen(S, tn, el.checked); speichern(); render(); };
   sonderWiegenKarte(tn, ziel);
 }
@@ -1009,7 +1009,7 @@ function viewKommissionierung(q) {
       <button class="btn" data-act="vor" data-d="-1" ${idx <= 0 ? 'disabled' : ''}>◀ vorige</button>
       <select class="feld platz" data-ch="nrwahl">${liste.map(o => opt(o.nr, `Nr. ${nrText(o)} – ${o.name} (${o.status || 'offen'})`, o.nr === nr)).join('')}${ohneKisten ? '' : opt('hof', '▣ Hofladen – Reste verpacken (zum Schluss)', nr === 'hof')}</select>
       <button class="btn" data-act="vor" data-d="1" ${idx >= liste.length - (ohneKisten ? 1 : 0) ? 'disabled' : ''}>nächste ▶</button>
-      ${nGepackt ? `<label class="zeile" style="gap:8px;align-items:center;white-space:nowrap"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="gepacktZeigen"${ui.kommiGepackt ? ' checked' : ''}> gepackte anzeigen (${nGepackt})</label>` : ''}</div>
+      ${nGepackt ? `<label class="zeile" style="gap:8px;align-items:center;white-space:nowrap"><input type="checkbox" style="width:32px;height:32px;accent-color:var(--gruen-d)" data-ch="gepacktZeigen"${ui.kommiGepackt ? ' checked' : ''}> gepackte anzeigen (${nGepackt})</label>` : ''}</div>
     ${autoFolge ? (() => { const x = rfVon.get(nr);
       return x && x.umstellenZiel && x.umstellenZiel.length ? `<div class="hinweis" style="margin-bottom:12px"><div class="zeile" style="align-items:center;gap:12px"><b class="warn platz" style="font-size:17px">Erst umstellen: ${x.umstellenZiel.map(u => `K${u.nr} → ${u.feld ? esc(u.feld) : 'kurz beiseite (kein Platz frei)'}`).join(' · ')}</b>
         ${x.umstellenZiel.some(u => u.feld) ? '<button class="btn haupt" data-act="umgestellt" style="min-height:52px">umgestellt ✓</button>' : ''}</div></div>` : ''; })()
@@ -1389,9 +1389,9 @@ function tabAusbeute(z) {
       <td class="c"><label class="check"><input type="checkbox" data-ch="bt" data-f="gulasch"${x.gulasch ? ' checked' : ''}></label></td>
       <td style="width:50px"><button class="btn klein rot" data-act="btweg" data-i="${i}">✕</button></td></tr>`).join('')}
     <tr><td></td><td class="klein">Summe Braten · ins Hack möglich: Rind ${fmtNum(bugAnteilVon(S, 'Rind') * 100, 0)} %, Bulle ${fmtNum(bugAnteilVon(S, 'Bulle') * 100, 0)} %${gulAnteilVon(S, 'Rind') > 0 ? ` · ins Gulasch möglich: Rind ${fmtNum(gulAnteilVon(S, 'Rind') * 100, 0)} %, Bulle ${fmtNum(gulAnteilVon(S, 'Bulle') * 100, 0)} %` : ''}</td><td></td><td></td><td></td><td></td><td class="r fett">${fmtNum(bratenTeileKg(S, 'Rind'), 2)} kg</td><td class="r fett">${fmtNum(bratenTeileKg(S, 'Bulle'), 2)} kg</td><td></td><td></td><td><button class="btn klein" data-act="btneu" title="Bratenstück hinzufügen">+</button></td></tr>
-    ${(() => { // Wade als Braten (seit 3.7.11, Wunsch Nutzer 27.11.): nur auf Wunsch, ausgebeint aus den Beinscheiben – zählt nicht zur Braten-Summe
-      const nW = num(st.maxWaden) || 4, fa = wadeFleisch(S), kR = wadeKg(S, null) * fa, kB = yieldArt(S, { typ: 'Bulle', sg: null }, BEIN) / nW * fa;
-      return `<tr><td></td><td><b>${esc(WADE_TEIL)}</b><div class="klein">nur auf Wunsch – ausgebeint, geht von den Beinscheiben ab</div><label class="zeile klein" style="gap:6px;align-items:center;margin-top:4px">Fleisch nach Ausbeinen <input class="feld zahl" style="width:70px" inputmode="decimal" data-ch="st" data-f="wadeFleisch" value="${fmtIn(fa * 100, 0)}"> %</label></td>
+    ${(() => { // Wade (seit 3.7.30, Entscheidung Nutzer 11.12.): ganzes Stück, läuft als Braten – zählt nicht zur Braten-Summe und geht nicht von den Beinscheiben ab
+      const nW = wadenJeTier(S), kR = wadeKg(S, null), kB = yieldArt(S, { typ: 'Bulle', sg: null }, BEIN) / 4;
+      return `<tr><td></td><td><b>${esc(WADE_TEIL)}</b><div class="klein">ganzes Stück, wird als Braten bestellt (Teilstück Wade, „am Stück“) – zählt nicht zur Braten-Summe, Beinscheiben bleiben unberührt</div></td>
       <td class="r">${fmtNum(nW)}</td><td class="r">${fmtNum(kR, 2)}</td><td class="r">${fmtNum(kB, 2)}</td><td class="r klein">Stück = Waden je Tier</td><td class="r">${fmtNum(kR * nW, 2)}</td><td class="r">${fmtNum(kB * nW, 2)}</td><td class="c klein">nein</td><td class="c klein">nein</td><td></td></tr>`; })()}
     ${S.artikel.map((a, i) => ({ a, i })).filter(({ a }) => num(a.ganzeStuecke) > 0 || ['Filet', 'Tafelspitz'].includes(a.name)).map(({ a, i }) => { const n = num(a.ganzeStuecke);
       const yR = yieldArt(S, { typ: 'Rind', sg: null }, a.name), yB = yieldArt(S, { typ: 'Bulle', sg: null }, a.name);
@@ -1407,7 +1407,7 @@ function tabAusbeute(z) {
     </tbody></table></div>
     <p class="klein" style="margin-bottom:0">Braten: kg je Stück frei eintragbar. Filet und Tafelspitz: kg je Stück ebenfalls änderbar – das ändert die Ausbeute des Artikels oben (Stück × kg ÷ Schlachtgewicht); 0 Stück = nicht als ganzes Stück. Gilt schon ein gemessener Wert aus dem Archiv, rechnet die App weiter mit diesem. Rostbraten und Hüftsteak werden geschnitten, am Stück nur als Sonderwunsch. Immer genau eine eigene Kiste (sortenrein, bis ${fmtNum(num(st.kisteAusnahme) || 25)} kg): ${EINE_KISTE.filter(x => x !== 'Soßenknochen (FK)').join(', ')}. Soßenknochen (FK) immer in 2 Kisten (Platz), ganze Beutel.</p></div>
    <div class="karte"><h3 style="margin-top:0">Einzelgewichte <span class="klein">– Schätzwerte, bitte nachwiegen</span></h3>
-    <div class="zeile oben" style="margin-bottom:8px">${feld('maxWaden', 'Waden am Stück höchstens je Tier')}<p class="klein" style="max-width:420px;margin:22px 0 0">Gewicht einer Wade = Beinscheiben-Ausbeute ÷ Anzahl Waden: Rind ${fmtNum(wadeKg(S, null), 1)} kg, Bulle ${fmtNum(yieldArt(S, { typ: 'Bulle', sg: null }, 'Beinscheiben') / (num(st.maxWaden) || 4), 1)} kg.</p></div>
+    <div class="zeile oben" style="margin-bottom:8px">${feld('maxWaden', 'Waden zum Verkauf je Tier')}<p class="klein" style="max-width:420px;margin:22px 0 0">Die ganze Wade läuft als Braten (Teilstück Wade, „am Stück“) und kommt in eine Braten-Kiste „Wade (Hesse)“. Geschätztes Gewicht: Rind ${fmtNum(wadeKg(S, null), 1)} kg, Bulle ${fmtNum(yieldArt(S, { typ: 'Bulle', sg: null }, 'Beinscheiben') / 4, 1)} kg – gewogen wird beim Kommissionieren.</p></div>
     <p class="klein">Damit wird überall gerechnet: Bestellungen nach Stück (z. B. „Steak 3“ = 3 × Stückgewicht), Genusspaket, Beutelgrößen der Knochen. Leer = Artikel wird nur nach kg bestellt.</p>
     <div class="tabwrap" style="max-width:640px"><table class="tab"><tbody>${S.artikel.map((a, i) => ({ a, i })).filter(({ a }) => !istOrgan(a.name) || a.einheit === 'Stk').map(({ a, i }) => { const btl = num(a.beutelG) > 0; return `<tr data-i="${i}"><td class="fett">${esc(a.name)}</td>
       <td style="width:130px"><input class="feld zahl${!btl && !(num(a.ganzeStuecke) > 0) && num(a.stueckG) > 0 && ausserhalb(num(a.stueckG) / 1000, a.stkMin, a.stkMax) ? ' fehlt' : ''}" title="${!(num(a.ganzeStuecke) > 0) ? refText(a.stkMin, a.stkMax, 1000, 0, 'g') : ''}" inputmode="numeric" data-ch="eg" data-f="${btl ? 'beutelG' : 'stueckG'}" value="${btl ? fmtIn(a.beutelG) : num(a.stueckG) > 0 ? fmtIn(a.stueckG) : ''}" placeholder="–"></td>
@@ -1415,7 +1415,7 @@ function tabAusbeute(z) {
       <td class="klein r" style="width:190px">${kref[a.name] ? `gewogen Ø <b>${fmtNum(kref[a.name].g, 0)} g</b> (${fmtNum(kref[a.name].stk)} Stk)${a.name !== OCHS ? ` <button class="btn klein" data-act="egref" data-i="${i}" title="Referenz aus dem Kommissionieren als Einzelgewicht übernehmen">übernehmen</button>` : ''}` : ''}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="klein" style="margin:6px 0 0">„gewogen Ø“ = Mittelwert aus dem Kommissionieren (Ist-Gewicht ÷ Stückzahl, Bestellungen und Hofladen-Päckchen).</p></div>
    <div class="karte"><h3 style="margin-top:0">Kommissionieren &amp; Hofladen verpacken</h3><div class="zeile oben">
-    ${feld('kommToleranz', 'Toleranz Ist zu Soll ± (%) – darüber automatischer Vermerk')}${feld('abholGelbTage', 'Noch nicht abgeholt: gelb nach … Tagen seit dem Packen')}<label class="zeile" style="gap:10px;align-items:center;margin-top:22px"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="stja" data-f="druckBeimPacken"${st.druckBeimPacken !== false ? ' checked' : ''}> <span><b>Beim „Gepackt ✓ und weiter“ den Zettel drucken</b><br><span class="klein">öffnet den Druck der Bestellung (A4) – im Druckfenster nur noch „Drucken“ tippen</span></span></label></div>
+    ${feld('kommToleranz', 'Toleranz Ist zu Soll ± (%) – darüber automatischer Vermerk')}${feld('abholGelbTage', 'Noch nicht abgeholt: gelb nach … Tagen seit dem Packen')}<label class="zeile" style="gap:10px;align-items:center;margin-top:22px"><input type="checkbox" style="width:32px;height:32px;accent-color:var(--gruen-d)" data-ch="stja" data-f="druckBeimPacken"${st.druckBeimPacken !== false ? ' checked' : ''}> <span><b>Beim „Gepackt ✓ und weiter“ den Zettel drucken</b><br><span class="klein">öffnet den Druck der Bestellung (A4) – im Druckfenster nur noch „Drucken“ tippen</span></span></label></div>
     <p class="klein">So werden die Reste für den Hofladen verpackt (je Päckchen, vakuumiert; jedes Päckchen wird gewogen):</p>
     <div class="tabwrap" style="max-width:760px"><table class="tab"><tbody>${hofArten.map(n => { const g = hofRegel(S, n); return `<tr data-art="${esc(n)}"><td class="fett">${esc(n)}</td>
       <td style="width:190px"><select class="feld" data-ch="hofregel" data-f="r">${[['stk', 'je … Stück'], ['kg', 'je … kg'], ['ganz', 'ganz lassen'], ['halb', 'ganze Stücke halbieren'], ['kiste', 'bleibt in der Kiste']].map(([v, t]) => opt(v, t, g.r === v)).join('')}</select></td>
@@ -1489,7 +1489,7 @@ function tabPaket(z) {
      <div class="karte"><h3 style="margin-top:0">Pakete je Tier</h3>
       <label class="f" style="width:260px">höchstens … Genusspakete je Tier<input class="feld zahl" inputmode="numeric" data-ch="st" data-f="nenner" value="${fmtIn(st.nenner)}"></label>
       <p class="klein" style="margin-bottom:0">Zusätzlich begrenzt durch die Ausbeute (Hack inkl. Gulasch):<br>${tierTxt('Rind')} · ${tierTxt('Bulle')}</p></div>
-     <div class="karte klein">Preis: ${fmtEur(st.preisPaketKg)} je kg × ${fmtNum(sum, 2)} kg = ca. <b>${fmtEur(sum * num(st.preisPaketKg))}</b> je Paket (Preis unter „Preisliste“). Änderungen gelten sofort für Mengencheck, Metzgerauftrag, Ladeplan, Kommissionieren und Schätzpreise.</div></div></div>`;
+     <div class="karte klein">Preis: ${fmtEur(st.preisPaketKg)} je kg × ${fmtNum(sum, 2)} kg = ca. <b>${fmtEur(sum * num(st.preisPaketKg))}</b> je Paket (Preis unter „Preisliste“). Änderungen gelten sofort für Mengencheck, Metzgerauftrag, Ladeplan, Kommissionieren und Schätzpreise.${(() => { const b = S.bestellungen.filter(o => o.name && num(o.pakete) > 0 && (o.status || 'offen') === 'offen' && !(tier(S, o.tier) || {}).archiv), n = b.reduce((s, o) => s + num(o.pakete), 0); return b.length ? `<br><b class="warn">Achtung: Eine Änderung hier betrifft ${b.length} offene Bestellung${b.length === 1 ? '' : 'en'} mit zusammen ${fmtNum(n)} Genusspaket${n === 1 ? '' : 'en'}.</b> Abgeholte Bestellungen bleiben, wie sie waren.` : ''; })()}</div></div></div>`;
   ui.acts.pk = el => { const p = P[+el.closest('tr').dataset.i]; const f = el.dataset.f; p[f] = f === 'art' ? el.value : num(el.value); speichern(); render(); };
   ui.acts.eg = el => { const v = num(el.value); if (!(v > 0)) { meldung('Bitte ein Gewicht größer 0 eintragen.', true); return render(); } S.artikel[+el.closest('tr').dataset.i][el.dataset.f] = v; speichern(); meldung('Gespeichert.'); render(); };
   ui.acts.pkweg = async el => { const p0 = P[+el.dataset.i]; if (!(await frage('Genusspaket ändern', `<b>${esc((p0 && p0.art) || 'Zeile')}</b> aus dem Genusspaket nehmen? Das ändert die Zusammensetzung für alle offenen Pakete.`, 'Herausnehmen', 'Abbrechen', 'rot'))) return; P.splice(+el.dataset.i, 1); speichern(); render(); };
@@ -1529,7 +1529,23 @@ function tabHof(z) {
 // =====================================================================
 //  Start
 // =====================================================================
+// seit 3.7.30 (Stresstest 11.12.): die App darf nur in EINEM Fenster offen sein (installierte App + Chrome-Tab gleichzeitig →
+// beide vergaben dieselbe Bestell-Nr., das zuletzt gespeicherte Fenster überschrieb das andere). Das erste Fenster hält eine Sperre,
+// solange es offen ist; ein zweites zeigt nur einen Hinweis. Sehr alte Browser ohne diese Technik: wie bisher.
+async function einzigesFenster() {
+  if (!(navigator.locks && navigator.locks.request)) return true;
+  for (let i = 0; i < 4; i++) { // nach „Neu laden“ gibt das alte Fenster die Sperre erst einen Moment später frei
+    const ok = await new Promise(res => { navigator.locks.request('bwh-app-fenster', { ifAvailable: true }, lock => { if (!lock) { res(false); return null; } res(true); return new Promise(() => { }); }).catch(() => res(true)); });
+    if (ok) return true;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  return false;
+}
 async function start() {
+  if (!(await einzigesFenster())) {
+    document.body.innerHTML = `<div style="padding:40px;max-width:640px;margin:0 auto;font-size:20px"><h2>Die App ist schon offen</h2><p>Das Bestellsystem läuft bereits in einem anderen Fenster oder Tab auf diesem Gerät. Bitte dort weiterarbeiten.</p><p>Damit nichts überschrieben wird, bleibt dieses Fenster gesperrt. Anderes Fenster geschlossen? Dann hier:</p><p><button class="btn haupt" style="font-size:20px;padding:14px 22px" onclick="location.reload()">Neu laden</button></p></div>`;
+    return;
+  }
   try {
     const roh = await idbGet('stand');
     const altSchema = roh ? num((JSON.parse(roh) || {}).schema) : 0;

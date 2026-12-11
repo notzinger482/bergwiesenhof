@@ -50,7 +50,7 @@ function vdArtikel() {
     const ganz = neu && GANZ_ZEILE.includes(a.name);
     if (neu && ganz) hint = 'am Stück = ganzes ' + a.name;
     else if (neu && a.name === 'Leber' && a.amStueck) hint = 'am Stück = nicht geschnitten';
-    else if (neu && a.name === 'Braten') hint = 'ganz: Bürgerm.-St., Falsches Filet';
+    else if (neu && a.name === 'Braten') hint = 'ganz: Bürgerm.-St., F. Filet, Wade';
     return { name: a.name, preis: vdEur(artPreis(S, a, pl)), einheit: btl ? 'Btl' : a.einheit === 'Stk' ? 'Stk' : stw ? 'kg<br>Stk' : 'kg', beides: stw, hint, amStueck: !!a.amStueck || ganz };
   });
 }
@@ -91,7 +91,7 @@ function vdBestellA5() {
   const rowH = Math.min(8, 72 / Math.max(1, n1));
   const tab = l => `<table class="vd-tab a5" style="--rh:${rowH}mm"><colgroup><col style="width:33%"><col style="width:17%"><col style="width:17%"><col style="width:13%"><col style="width:10%"><col style="width:10%"></colgroup>
     <thead><tr><th>Artikel</th><th class="r">Preis/kg</th><th class="c">Menge</th><th>Wunsch</th><th class="c">am<br>Stück</th><th class="c">nicht<br>vak.</th></tr></thead><tbody>
-    ${l.map(a => `<tr><td class="vd-art">${esc(a.name)}</td><td class="r">${a.preis}</td><td class="vd-menge"><span class="vd-mbox"></span><span class="vd-einh">${a.einheit}</span></td><td class="vd-hint">${esc(a.hint.replace('Beutel à', 'Btl à').replace('am Stück = ', '').replace('ganz: Bürgerm.-St., Falsches Filet', '').replace('nicht geschnitten', 'ungeschn.'))}</td><td class="c">${a.amStueck ? VD_BOX.replace('vd-box', 'vd-box klein') : ''}</td><td class="c">${VD_BOX.replace('vd-box', 'vd-box klein')}</td></tr>`).join('')}
+    ${l.map(a => `<tr><td class="vd-art">${esc(a.name)}</td><td class="r">${a.preis}</td><td class="vd-menge"><span class="vd-mbox"></span><span class="vd-einh">${a.einheit}</span></td><td class="vd-hint">${esc(a.hint.replace('Beutel à', 'Btl à').replace('am Stück = ', '').replace('ganz: Bürgerm.-St., F. Filet, Wade', '').replace('nicht geschnitten', 'ungeschn.'))}</td><td class="c">${a.amStueck ? VD_BOX.replace('vd-box', 'vd-box klein') : ''}</td><td class="c">${VD_BOX.replace('vd-box', 'vd-box klein')}</td></tr>`).join('')}
     ${Array(n1 - l.length).fill('<tr><td colspan="6"></td></tr>').join('')}</tbody></table>`;
   return `<div class="vd vd-a5">
   <div class="vd-kopf">${VD_LOGO}<div class="vd-kopf-r"><div class="vd-titel">Bestellformular – Fleisch vom Limousin-Rind</div><div class="vd-k">Verbindliche Bestellung · Preise gültig ab ${esc(vdT('preiseAb'))} · alle Preise inkl. 7 % MwSt.</div></div></div>
@@ -111,7 +111,7 @@ function vdBlattA5() { return `<div class="vd-blatt-a5 einzeln">${vdBestellA5()}
 function vdInfo() {
   const p = vdPaket();
   const sk = vdArtListe().find(a => a.name === SK), fk = vdArtListe().find(a => a.name === FK);
-  const nm = { 'Gulasch geschnitten': 'Gulasch', Beinscheiben: 'Beinscheiben (als ganze Wade)', Ochsenschwanz: 'Ochsenschwanz (ganz)' };
+  const nm = { 'Gulasch geschnitten': 'Gulasch', Ochsenschwanz: 'Ochsenschwanz (ganz)' };
   const amSt = vdArtListe().filter(a => a.amStueck && artPreis(S, a, vdPl()) > 0).map(a => nm[a.name] || a.name);
   const pk = ['Steak', 'Rostbraten', 'Rouladen', 'Braten / Gulasch', 'Hackfleisch', 'Sied-/Suppenfleisch', 'Beinscheibe', 'Suppenknochen (SK)', 'Soßenknochen (FK)'];
   const abs = (n, t, inner) => `<div class="vd-abs"><div class="vd-balken">${n} · ${t}</div>${inner}</div>`;
