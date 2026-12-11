@@ -529,7 +529,8 @@ function docPick(ko) {
   const o = ko.o;
   return { title: `Kommissionierung Nr. ${nrText(o)} – ${o.name}`, sub: [`Tier: ${o.tier}`, `Genusspakete: ${fmtNum(o.pakete)}${num(o.pakVak) ? ` (davon ${fmtNum(o.pakVak)} vakuumieren)` : ''}${ko.nichtVak.length ? ' · nicht vakuumieren: ' + ko.nichtVak.join(', ') : ''}`],
     blocks: [{ type: 'kv', rows: [['Lagerplatz', lagerText(o) || lagerOrtText(lagerVorschlag(S, o).ort), lagerText(o) ? '' : '(' + lagerVorschlag(S, o).grund + ')'], ['Sonderfälle (Metzger)', ko.sonder.join('; ') || '–']] },
-      ...(o.packNotiz ? [{ type: 'text', bold: true, text: 'Notiz: ' + o.packNotiz }] : []),
+      // seit 3.7.24 (Wunsch Nutzer 11.12.): Notiz (z. B. Wurst, noch nicht in der App) als Kasten wie FEHLT
+      ...(o.packNotiz ? [{ type: 'text', bold: true, kasten: true, text: 'NOTIZ: ' + o.packNotiz }] : []),
       ...(ko.picks.some(p => p.spaeter) ? [{ type: 'text', warn: true, bold: true, kasten: true, text: '!! SPÄTER EXTRA (beim Abholen dazu) – nicht in dieser Kiste: ' + ko.picks.filter(p => p.spaeter).map(p => `${p.art} ${pickMengeText(p)}`).join(' · ') }] : []),
       // seit 3.7.19 (Wunsch Nutzer 10.12.): beim Packen nicht gewogen/abgehakt = FEHLT, so deutlich wie die Knochen
       ...(ko.picks.some(p => p.fehlt) ? [{ type: 'text', warn: true, bold: true, kasten: true, text: '!! FEHLT – nicht gepackt: ' + ko.picks.filter(p => p.fehlt).map(p => `${p.art} ${pickMengeText(p)}`).join(' · ') }] : []),
