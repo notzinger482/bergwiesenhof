@@ -1710,12 +1710,13 @@ function mengenpruefung(S, tierName) {
   const ords = ordersOfTopf(S, t);
   const pak = ords.reduce((s, o) => s + num(o.pakete), 0);
   const bil = fleischBilanz(S, t, ords);
+  const ist = mengeIst(S, t, tierName);
   const rows = ausbeuteArtikel(S).map(a => {
     const y = kapazitaet(S, t, bil, a.name);
     const einzel = ords.reduce((s, o) => s + qty(S, o, a.name) + sortenAdj(S, o, a.name) + ganzMehr(S, o, a.name), 0) + (a.name === BRATEN ? num(bil.braten.bugMager) : 0);
     const ausPak = pak * paketKgArt(S, a.name);
     const ges = einzel + ausPak;
-    return { art: a.name, ausbeute: y, ausbeuteStd: a.name === HACK ? yieldArt(S, t, HACK) : y, einzel, ausPak, gesamt: ges, frei: y - ges, auslastung: y > 0 ? ges / y : null,
+    return { art: a.name, ausbeute: y, ausbeuteStd: a.name === HACK ? yieldArt(S, t, HACK) : y, ist: has(ist[a.name]) ? ist[a.name] : null, einzel, ausPak, gesamt: ges, frei: y - ges, auslastung: y > 0 ? ges / y : null,
       status: y === 0 ? '' : ges > y + 0.001 ? 'reicht nicht' : ges > 0.9 * y ? 'knapp' : 'ok' };
   });
   // Summen für die Gesamtübersicht. Hack zählt mit der normalen Ausbeute – was der Bug/Gulasch fürs Hack hergibt,
@@ -1723,7 +1724,8 @@ function mengenpruefung(S, tierName) {
   const gruppe = f => {
     const rs = rows.filter(f);
     const aus = rs.reduce((s, r) => s + r.ausbeuteStd, 0), best = rs.reduce((s, r) => s + r.gesamt, 0);
-    return { ausbeute: aus, einzel: rs.reduce((s, r) => s + r.einzel, 0), ausPak: rs.reduce((s, r) => s + r.ausPak, 0), bestellt: best, frei: aus - best, quote: aus > 0 ? best / aus : null };
+    const mitIst = rs.filter(r => r.ist !== null);
+    return { ausbeute: aus, ist: mitIst.length ? mitIst.reduce((s, r) => s + r.ist, 0) : null, einzel: rs.reduce((s, r) => s + r.einzel, 0), ausPak: rs.reduce((s, r) => s + r.ausPak, 0), bestellt: best, frei: aus - best, quote: aus > 0 ? best / aus : null };
   };
   const knochen = r => r.art === SK || r.art === FK;
   const sum = { fleisch: gruppe(r => !knochen(r)), knochen: gruppe(knochen), gesamt: gruppe(() => true) };
@@ -1735,6 +1737,21 @@ function mengenpruefung(S, tierName) {
   sum.knapp = rows.filter(r => r.status === 'knapp').map(r => r.art);
   sum.innereien = [...ORGANE, OCHS].map(n => { const a = art(S, n); const q = ords.reduce((s, o) => s + qty(S, o, n), 0); return q > 0 ? `${fmtNum(q, a && a.einheit === 'Stk' ? 0 : 2)} ${a && a.einheit === 'Stk' ? 'Stk' : 'kg'} ${n}` : ''; }).filter(Boolean);
   return { tier: t, info: tierInfo(S, t), rows, bilanz: bil, summen: sum };
+}
+
+// Ist-Werte für die Mengenprüfung (seit 3.7.25, Wunsch Nutzer 11.12.): je Artikel die Summe der in „Kisten & Ladeplan“
+// gewogenen kg (Handeingabe „gewogen kg“, ältere Kistenpläne: gewogenes Kistengewicht). Nicht gewogen = kein Eintrag.
+function mengeIst(S, t, tierName) {
+  let rows = [], f = 1;
+  if (t && t.abschluss && Array.isArray(t.abschluss.kisten)) { rows = t.abschluss.kisten; if (has(t.abschluss.anteil)) f = num(t.abschluss.anteil); }
+  else if (t && !t.archiv) rows = kistenKontext(S, tierName).rows;
+  const out = {};
+  for (const k of rows) {
+    if (!k || k.art === SONDERKISTE) continue;
+    const kg = num(k.kgIst) > 0 ? num(k.kgIst) : !k.hand && kisteGewogen(k) ? num(k.art === OCHS ? k.gew : k.kg) : 0;
+    if (kg > 0) out[k.art] = (out[k.art] || 0) + kg * f;
+  }
+  return out;
 }
 
 // Mengenprüfung im Detail (seit 3.7.6, Wunsch Nutzer): alle Bestellungen zu einem Teilstück – wie bestellt, kg einzeln/aus Paketen, Fehlmenge

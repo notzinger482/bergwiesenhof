@@ -291,12 +291,12 @@ function terminInhalt(x, gl, ords) {
 }
 function mengenSummen(mp) {
   const z = mp.summen, i = mp.info;
-  const zeile = (n, g) => [n, fmtNum(g.ausbeute, 1), fmtNum(g.einzel, 1), fmtNum(g.ausPak, 1), fmtNum(g.bestellt, 1), fmtNum(g.frei, 1), g.quote === null ? '' : fmtNum(g.quote * 100, 0) + ' %'];
+  const zeile = (n, g) => [n, fmtNum(g.ausbeute, 1), g.ist === null ? '' : fmtNum(g.ist, 1), fmtNum(g.einzel, 1), fmtNum(g.ausPak, 1), fmtNum(g.bestellt, 1), fmtNum(g.frei, 1), g.quote === null ? '' : fmtNum(g.quote * 100, 0) + ' %'];
   return [{ type: 'h', text: 'Summen' },
-    { type: 'table', head: ['', 'Ausbeute ca. kg', 'einzeln', 'in Paketen', 'bestellt', 'noch frei → Hofladen', 'verkauft'], align: ['', 'r', 'r', 'r', 'r', 'r', 'r'], widths: [3, 2, 2, 2, 2, 2.4, 2],
+    { type: 'table', head: ['', 'Ausbeute ca. kg', 'Ist gewogen', 'einzeln', 'in Paketen', 'bestellt', 'noch frei → Hofladen', 'verkauft'], align: ['', 'r', 'r', 'r', 'r', 'r', 'r', 'r'], widths: [3, 2, 1.8, 2, 2, 2, 2.4, 2],
       rows: [zeile('Fleisch', z.fleisch), zeile('Knochen', z.knochen), zeile('Gesamt', z.gesamt)], rowClass: ['', '', 'fett'] },
     { type: 'kv', rows: [
-      ['Ausbeute gesamt', `${fmtNum(z.gesamt.ausbeute, 0)} kg`, z.anteilSG === null ? '' : `${fmtNum(z.anteilSG * 100, 0)} % vom SG (${fmtNum(i.sg)} kg)`],
+      ['Ausbeute gesamt', `${fmtNum(z.gesamt.ausbeute, 0)} kg`, z.anteilSG === null ? '' : `${fmtNum(z.anteilSG * 100, 0)} % vom SG (${fmtNum(i.sg)} kg)${z.gesamt.ist !== null && num(i.sg) > 0 ? ` · Ist gewogen ${fmtNum(z.gesamt.ist, 0)} kg = ${fmtNum(z.gesamt.ist / num(i.sg) * 100, 0)} % vom SG` : ''}`],
       ['Bestellungen', `${i.anzahl}`, `${fmtNum(i.pakete)} Genusspakete (frei ${fmtNum(i.frei)})`],
       ['Schätzwert Bestellungen', fmtEur(z.schaetz), z.mitEnd ? `gewogen: ${fmtEur(z.endbetrag)} (${z.mitEnd} von ${i.anzahl})` : ''],
       ['Engpässe', z.engpass.length ? z.engpass.join(', ') : 'keine', z.knapp.length ? 'knapp: ' + z.knapp.join(', ') : ''],
@@ -330,11 +330,11 @@ async function mengeArtikelDialog(tn, r) {
 function docMenge(mp) {
   const t = mp.tier, i = mp.info;
   return { title: `Mengenprüfung – ${t.name}`, sub: [`${t.typ} · ${fmtNum(i.sg)} kg SG · ${abholTxt(t)}`, `Pakete bestellt ${fmtNum(i.pakete)} / frei ${fmtNum(i.frei)} · ${i.anzahl} Bestellungen · reicht nicht: ${i.reichtNicht}`],
-    blocks: [{ type: 'table', head: ['Teilstück', 'Ausbeute ca.', 'einzeln', 'in Paketen', 'gesamt', 'noch frei', 'Stk ca. (Ausbeute / frei)', 'Auslastung', 'Status'], align: ['', 'r', 'r', 'r', 'r', 'r', 'r', 'r', ''], widths: [3, 2, 2, 2, 2, 2, 2.4, 2, 2.4],
-      rows: mp.rows.map(r => [r.art, r.ausbeute > r.ausbeuteStd + 0.05 ? `${fmtNum(r.ausbeuteStd, 1)} (bis ${fmtNum(r.ausbeute, 1)})` : fmtNum(r.ausbeute, 1), fmtNum(r.einzel, 1), fmtNum(r.ausPak, 1), fmtNum(r.gesamt, 1), fmtNum(r.frei, 1), stkCa(r), r.auslastung === null ? '' : fmtNum(r.auslastung * 100, 0) + ' %', r.status]),
+    blocks: [{ type: 'table', head: ['Teilstück', 'Ausbeute ca.', 'Ist gewogen', 'einzeln', 'in Paketen', 'gesamt', 'noch frei', 'Stk ca. (Ausbeute / frei)', 'Auslastung', 'Status'], align: ['', 'r', 'r', 'r', 'r', 'r', 'r', 'r', 'r', ''], widths: [3, 2, 1.8, 2, 2, 2, 2, 2.4, 2, 2.4],
+      rows: mp.rows.map(r => [r.art, r.ausbeute > r.ausbeuteStd + 0.05 ? `${fmtNum(r.ausbeuteStd, 1)} (bis ${fmtNum(r.ausbeute, 1)})` : fmtNum(r.ausbeute, 1), r.ist === null ? '' : fmtNum(r.ist, 1), fmtNum(r.einzel, 1), fmtNum(r.ausPak, 1), fmtNum(r.gesamt, 1), fmtNum(r.frei, 1), stkCa(r), r.auslastung === null ? '' : fmtNum(r.auslastung * 100, 0) + ' %', r.status]),
       rowClass: mp.rows.map(r => r.status === 'reicht nicht' ? 'rot' : '') },
       ...mengenSummen(mp),
-      { type: 'text', text: 'Genusspakete haben Vorrang, danach Einzelartikel in der Reihenfolge, in der die Bestellungen dem Tier zugeordnet wurden. Ausbeute = Richtwerte, „knapp“ = über 90 % vergeben. Innereien werden nicht geprüft. Stk ca. = kg ÷ Einzelgewicht aus den Einstellungen (abgerundet).' }]
+      { type: 'text', text: 'Genusspakete haben Vorrang, danach Einzelartikel in der Reihenfolge, in der die Bestellungen dem Tier zugeordnet wurden. Ausbeute = Richtwerte, „knapp“ = über 90 % vergeben. Innereien werden nicht geprüft. Stk ca. = kg ÷ Einzelgewicht aus den Einstellungen (abgerundet). Ist gewogen = Summe „gewogen kg“ aus Kisten & Ladeplan (leer = nicht gewogen).' }]
       .concat(num(mp.bilanz.braten.zuRouladen) > 0.05 ? [{ type: 'text', text: `Rouladen inkl. ca. ${fmtNum(mp.bilanz.braten.zuRouladen, 1)} kg aus der Unterschale (Haken im Metzgerauftrag) – fehlt beim Braten.` }] : [])
       .concat(mp.rows.some(r => r.ausbeute > r.ausbeuteStd + 0.05) ? [{ type: 'text', text: `Hackfleisch „bis“: normale Hack-Ausbeute; wenn nötig zusätzlich nicht bestelltes Gulasch, der Bug und zuletzt höchstens ${fmtNum(siedHackAnteil(S) * 100, 0)} % des nicht bestellten Siedfleischs (wird dann im Metzgerauftrag aufgelöst).` }] : []), footer: fussZeile() };
 }
