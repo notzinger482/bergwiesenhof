@@ -237,7 +237,7 @@ function terminInhalt(x, gl, ords) {
       <div class="zeile oben" style="margin-top:10px;gap:18px">${[['zusageSchlachter', 'Zusage Schlachter'], ['zusageMetzger', 'Zusage Metzger']].map(([f, t]) => `<label class="zeile" style="gap:8px;align-items:center"><input type="checkbox" style="width:26px;height:26px;accent-color:var(--gruen-d)" data-ch="zusage" data-f="${f}"${x[f] ? ' checked' : ''}> <b>${t}</b> <span class="klein">${x[f] ? 'am ' + fmtDate(x[f]) : 'offen'}</span></label>`).join('')}</div>
       <div class="knopfleiste" style="margin-top:10px"><a class="btn haupt" href="#/neu?termin=${encodeURIComponent(x.id)}">+ Bestellung für diesen Termin</a><a class="btn" href="#/bestellungen" data-act="liste">Bestellliste</a>${gl.length ? '' : '<button class="btn rot" data-act="loeschen">Termin löschen</button>'}</div></div>
     <div class="karte"><h3 style="margin-top:0">Tier${gl.length > 1 ? 'e' : ''}</h3>
-      ${gl.length ? `<p style="margin-top:0">${gl.map(t => `<a href="#/tier/${encodeURIComponent(t.name)}"><b>${esc(t.name)}</b></a> – ${esc(t.typ)}, ${fmtNum(sgRechnung(S, t))} kg${num(t.sg) ? '' : ' (Standard)'}`).join('<br>')}</p><div class="knopfleiste"><a class="btn" href="#/schlachttag/menge?tier=${encodeURIComponent(gl[0].name)}">Mengenprüfung</a></div>` : `<p class="klein" style="margin-top:0">Noch kein Tier. Vorschlag: <b>${vorschlagTyp}</b> – Mindestgewicht siehe unten.</p>`}
+      ${gl.length ? `<p style="margin-top:0">${gl.map(t => `<a href="#/tier/${encodeURIComponent(t.name)}"><b>${esc(t.name)}</b></a> – ${esc(t.typ)}, ${fmtNum(sgRechnung(S, t))} kg${num(t.sg) ? '' : ' (Standard)'}`).join('<br>')}</p><div class="knopfleiste"><a class="btn" href="#/schlachttag/menge?tier=${encodeURIComponent(gl[0].name)}">Mengenprüfung</a>${ords.length && !ords.some(o => (o.status || 'offen') === 'offen') ? [...new Map(gl.map(t => [abschlussNamen(S, t.name)[0], t.name])).values()].map(abschlussKnopf).join('') : ''}</div>` : `<p class="klein" style="margin-top:0">Noch kein Tier. Vorschlag: <b>${vorschlagTyp}</b> – Mindestgewicht siehe unten.</p>`}
       <div class="zeile oben" style="margin-top:8px"><label class="f platz">${gl.length ? 'weiteres Tier dazunehmen' : 'vorhandenes Tier zuordnen'}<select class="feld" id="tzu">${opt('', '– Tier wählen –', true)}${freieTiere.map(t => opt(t.name, `${t.name} (${t.typ}${num(t.sg) ? ', ' + fmtNum(t.sg) + ' kg' : ''})${t.abhol ? ' – bisher ' + fmtDate(t.abhol) : ' – ohne Termin'}`, false)).join('')}</select></label><button class="btn" data-act="zuordnen" style="margin-top:22px">Zuordnen</button></div>
       <div class="knopfleiste" style="margin-top:6px"><a class="btn" href="#/tier/neu?abhol=${encodeURIComponent(x.datum)}&typ=${encodeURIComponent(p.typ)}">+ Neues Tier für diesen Termin</a></div></div></div>
     ${ords.length ? `<div class="karte"><h3 style="margin-top:0">Probe-Tier <span class="klein">– Gewicht eintippen und sehen, ob es reicht</span></h3><div class="zeile oben">
@@ -254,6 +254,7 @@ function terminInhalt(x, gl, ords) {
   ui.acts.pn = el => { p = Object.assign({}, p, { n: +el.value || 1 }); neuRechnen(); };
   ui.acts.gvzeigen = () => { ui.gvZeigen[x.id] = true; $('#tinhalt').insertAdjacentHTML('afterbegin', '<div class="hinweis">Gewichtsvorschlag wird berechnet …</div>'); setTimeout(() => terminInhalt(x, gl, ords), 30); };
   ui.acts.pmin = el => { const v = el.dataset.t === 'Bulle' ? gv.bulle : gv.rind; if (!v.mindest) return meldung(`Mit bis zu 4 ${el.dataset.t === 'Bulle' ? 'Bullen' : 'Rindern'} reicht es nicht.`, true); p = { typ: v.typ, sg: v.mindest, n: v.n }; neuRechnen(); };
+  ui.acts.abschluss = el => kistenAbschluss(el.dataset.t);
   ui.acts.liste = () => { ui.filter.tier = 'termin:' + x.id; ui.filter.archiv = false; gehe('#/bestellungen'); };
   ui.acts.tnotiz = el => { x.notiz = el.value.trim(); speichern(); meldung('Notiz gespeichert.'); };
   // Zusage: nur speichern und den Text daneben ändern – nichts neu rechnen (seit 3.5.4; vorher Sekunden je Haken, zweiter Haken ging verloren)
@@ -477,8 +478,10 @@ function kommiHofladen(tn, h) {
     <p class="klein" style="margin:0 16px 8px">Zeile antippen → jedes Päckchen vakuumieren und wiegen; alles kommt gesammelt in den Hofladen. Hack und Innereien stehen auf ihren Zetteln.</p>
     ${L.map((r, i) => `<div class="pick ${r.fertig ? 'erledigt' : ''}" data-act="hofzeile" data-i="${i}"><div class="kiste">${r.kiste}</div><div class="menge">${esc(hofRestText(r))}</div>
       <div><b>${esc(r.art)}</b>${r.teile && r.teile.length ? ` <span class="klein">(${esc(r.teile.join(', '))})</span>` : ''}<div class="klein">${esc(r.regelText)}</div>${r.packs.length ? `<div class="klein">${r.packs.map(x => `${x.teil ? esc(x.teil) + ' ' : ''}${has(x.kg) ? fmtNum(x.kg, 3) + ' kg' : ''}${x.stk ? ' · ' + fmtNum(x.stk) + ' Stk' : ''}${x.kh ? ' → Kühlauto ' + x.kh : ''}`).join(' | ')}</div>` : ''}</div>
-      <div class="klein r">${r.packs.length ? `<span class="ist">${r.packs.length} Päckchen · ${fmtNum(r.kg, 2)} kg</span><br>` : ''}${esc(r.platz)}</div></div>`).join('') || '<div style="padding:16px" class="klein">Nichts übrig – oder noch kein Kistenplan.</div>'}</div>`;
+      <div class="klein r">${r.packs.length ? `<span class="ist">${r.packs.length} Päckchen · ${fmtNum(r.kg, 2)} kg</span><br>` : ''}${esc(r.platz)}</div></div>`).join('') || '<div style="padding:16px" class="klein">Nichts übrig – oder noch kein Kistenplan.</div>'}</div>
+    <div class="knopfleiste" style="margin-top:14px"><span class="platz"></span>${abschlussKnopf(tn)}</div>`;
   inhalt().innerHTML = h;
+  ui.acts.abschluss = el => kistenAbschluss(el.dataset.t);
   ui.acts.hofvor = async el => {
     const o = S.bestellungen.find(y => y.nr === +el.dataset.nr), t = tier(S, tn); if (!o || !t) return;
     const y = terminVon(S, o);
@@ -680,8 +683,11 @@ function autoDraufsicht(felderIn, kompakt) {
 
 // seit 3.7.16 (Keep it simple): nur noch Kisten von Hand – der alte, berechnete Kistenplan ist entfernt (alte Daten werden beim Laden umgestellt)
 function tabKisten(tn, ziel) { return tabKistenHand(tn, ziel); }
-// Tier abschließen (aus „Kisten & Ladeplan“ bzw. seit 3.7 auch aus „Kisten von Hand“)
-async function kistenAbschluss(tn, calc, topf) {
+// Tier abschließen – seit 3.7.20 (Wunsch Nutzer 11.12.): Knopf am Ende vom Kommissionieren (Hofladen-Seite) und im Abholtermin,
+// nicht mehr unten unter der Kistentabelle
+async function kistenAbschluss(tn) {
+  const tpA = topfTier(S, tn), topf = !!(tpA && tpA.glieder);
+  const calc = kistenRows(S, tn).length ? kistenCalc(S, tn) : [];
   // Topf: alle Tiere des Abholtags werden zusammen abgeschlossen (gemeinsame Kisten)
   const namen = abschlussNamen(S, tn), wer = namen.join(' + ');
   const reste = calc.filter(c => (topf || c.k.tier === tn) && c.rest > 0.0001 && c.k.art !== 'Sonderfälle (beschriftet)');
@@ -705,6 +711,10 @@ const kistenArtOpt = sel => S.artikel.filter(a => !istOrgan(a.name)).map(a => op
 //  Kisten von Hand (seit 3.7, Wunsch Nutzer 26.11.): 1) Kisten füllen – Zeile für Zeile „Kiste 1 – 1 Filet“, darunter „+“;
 //  2) Auto beladen – je Kiste der Platz im Auto. Kein Plan, kein Wiegen; das Kommissionieren rechnet daraus, wer aus welcher Kiste nimmt.
 // =====================================================================
+function abschlussKnopf(tn) {
+  const namen = abschlussNamen(S, tn);
+  return `<button class="btn braun" data-act="abschluss" data-t="${esc(tn)}" style="min-height:52px">${namen.length > 1 ? esc(namen.join(' + ')) : 'Tier ' + esc(tn)} abschließen → Reste an Hofladen</button>`;
+}
 function tabKistenHand(tn, ziel) {
   const t = tier(S, tn);
   const gruppe = abholGruppe(S, tn), isG = gruppe.length > 1;
@@ -744,8 +754,7 @@ function tabKistenHand(tn, ziel) {
       <div class="knopfleiste" style="padding:10px 12px">
         <button class="btn haupt" data-act="hneu" style="min-height:56px;font-size:20px">+ Zeile${rows.length ? ' (Kiste ' + rows[rows.length - 1].nr + ')' : ''}</button>
         ${rows.length ? `<button class="btn" data-act="hneuK" style="min-height:56px">+ neue Kiste (${Math.min(99, Math.max(...nummern) + 1)})</button>` : ''}
-        <span class="platz"></span>
-        ${rows.length ? `<button class="btn braun klein" data-act="abschluss">${tp && tp.glieder ? esc(tp.name) : 'Tier'} abgeschlossen → Reste an Hofladen</button>` : ''}</div></div>
+</div></div>
       <div class="spalten2" style="margin-top:14px"><div class="karte"><h3 style="margin-top:0">Eingetragen / gebraucht</h3>
         ${su.length ? `<table class="tab"><thead><tr><th>Artikel</th><th class="r">in Kisten</th><th class="r">bestellt</th><th>Kisten</th></tr></thead><tbody>${su.map(x => `<tr class="${x.zuWenig ? 'rot' : ''}"><td>${esc(x.art)}</td><td class="r">${x.kisten.length ? esc(x.eingetragenText) + (x.ohneMenge ? ' + ?' : '') : '<span class="warn">–</span>'}</td><td class="r">${esc(x.bedarfText)}</td><td class="klein">${x.kisten.join(', ')}</td></tr>`).join('')}</tbody></table>` : '<p class="klein">Keine Bestellungen.</p>'}
         <p class="klein">Rot = weniger eingetragen als bestellt.</p></div>
@@ -893,7 +902,6 @@ function tabKistenHand(tn, ziel) {
   const kistenDoc = () => docKistenHand(tp && tp.glieder ? tp.name : tn, kistenCalc(S, tn), tp || t);
   ui.acts.teilenKisten = () => teilen(kistenDoc());
   ui.acts.drucken = () => docDrucken(kistenDoc());
-  ui.acts.abschluss = () => kistenAbschluss(tn, calc, !!(tp && tp.glieder));
 }
 function docKistenHand(tn, calc, t) {
   const nummern = [...new Set(calc.map(c => c.k.nr))].sort((a, b) => a - b);
