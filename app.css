@@ -339,6 +339,9 @@ details.karte summary { cursor: pointer; }
 .lnr .btn { min-width: 52px; min-height: 48px; padding: 0 10px; font-size: 18px; }
 .zahlcheck { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--rot); margin-left: 6px; width: auto; height: auto; min-height: 46px; padding: 0 8px; white-space: nowrap; }
 .zahlkarte { border-color: #f1a7a7; }
+.kistekarte { border-color: #f1a7a7; }
+.kistecheck { display: flex; align-items: center; gap: 14px; min-height: 56px; margin: 8px 0; padding: 4px 10px; font-size: 20px; font-weight: 600; border: 2px solid var(--linie); border-radius: 10px; cursor: pointer; }
+.kistecheck input { width: 32px; height: 32px; flex: none; }
 .packnotiz { background: #fff4c2; border: 3px solid #e0b93b; border-radius: 10px; padding: 10px 14px; margin: 6px 0 12px; font-size: 24px; font-weight: 700; line-height: 1.35; }
 .packnotiz .klein { font-weight: 400; display: block; }
 .packnotiz-k { background: #fff4c2; border-radius: 6px; padding: 4px 8px; margin-top: 4px; font-size: 17px; font-weight: 700; color: #4a3600; white-space: pre-line; }

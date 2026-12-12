@@ -1628,14 +1628,16 @@ async function lagerDialog(o) {
 async function abholDialog(o) {
   if ((o.status || 'offen') !== 'abgeholt') wertAktualisieren(S, o); // 3.7.14: Wert mit den aktuellen Preisen zeigen
   const wert = has(o.endbetrag) ? `<b style="font-size:24px">${fmtEur(o.endbetrag)}</b> <span class="klein">${o.endAuto ? 'aus den Gewichten beim Kommissionieren' : 'eingetragen'}</span>` : `<b style="font-size:24px">ca. ${fmtEur(schaetzpreis(S, o))}</b> <span class="klein">Schätzpreis (noch nichts gewogen)</span>`;
-  const k = await dialog(`Nr. ${nrText(o)} abgeholt`, `<p style="font-size:19px"><b>${esc(o.name)}</b>${o.lagerOrt ? ' · ' + esc(lagerText(o)) : ''}</p>
-    <p>Wert für die Kasse (Richtwert): ${wert}</p>${o.packNotiz ? `<div class="packnotiz"><span class="klein">Notiz</span><div>${esc(o.packNotiz).replace(/\n/g, '<br>')}</div></div>` : ''}<p>Ist schon bezahlt?</p>`,
+  const { k, werte } = await dialogFelder(`Nr. ${nrText(o)} abgeholt`, `<p style="font-size:19px"><b>${esc(o.name)}</b>${o.lagerOrt ? ' · ' + esc(lagerText(o)) : ''}</p>
+    <p>Wert für die Kasse (Richtwert): ${wert}</p>${o.packNotiz ? `<div class="packnotiz"><span class="klein">Notiz</span><div>${esc(o.packNotiz).replace(/\n/g, '<br>')}</div></div>` : ''}
+    <label class="kistecheck"><input type="checkbox" id="rkiste"${o.roteKiste ? ' checked' : ''}> Hat rote Metzgerkiste ausgeliehen</label><p>Ist schon bezahlt?</p>`,
     [{ k: 'x', t: 'Abbrechen' }, { k: 'offen', t: 'Bezahlung offen', cls: 'rot' }, { k: 'ok', t: 'Bezahlt ✓', cls: 'haupt' }]);
   if (k !== 'ok' && k !== 'offen') return false;
   const vorher = JSON.parse(JSON.stringify(o)); // 3.7.27: für „Rückgängig“
   statusSetzen(S, o, 'abgeholt', k === 'offen');
+  if (werte.rkiste === true) o.roteKiste = true; else delete o.roteKiste; // seit 3.7.31: rote Metzgerkiste ausgeliehen
   const lager = lagerText(o);
-  meldungRueckgaengig(`Nr. ${esc(nrText(o))} abgeholt${o.zahlungOffen ? ' – Bezahlung offen' : ''}${lager ? `<div class="lagergross">${esc(lager)}</div>` : ''}`, () => {
+  meldungRueckgaengig(`Nr. ${esc(nrText(o))} abgeholt${o.zahlungOffen ? ' – Bezahlung offen' : ''}${o.roteKiste ? ' – rote Kiste ausgeliehen' : ''}${lager ? `<div class="lagergross">${esc(lager)}</div>` : ''}`, () => {
     for (const key of Object.keys(o)) delete o[key];
     Object.assign(o, vorher);
     speichern(); render();

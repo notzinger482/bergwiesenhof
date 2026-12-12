@@ -1769,7 +1769,7 @@ function inaktiveKunden(S, heute = todayISO()) {
   return (S.kunden || []).map(k => ({ k, letzte: kundeLetzte(S, k, idx) }))
     .filter(x => x.letzte && x.letzte < grenze)
     // Bestellungen, die noch laufen (nicht abgeholt, Tier nicht im Archiv), schützen den Kunden
-    .filter(x => !ordersVonKunde(S, x.k, idx).some(o => ((o.status || 'offen') !== 'abgeholt' && !archiviert(o.tier)) || zahlungOffen(o)))
+    .filter(x => !ordersVonKunde(S, x.k, idx).some(o => ((o.status || 'offen') !== 'abgeholt' && !archiviert(o.tier)) || zahlungOffen(o) || roteKisteAus(o)))
     .sort((a, b) => a.letzte.localeCompare(b.letzte));
 }
 // Kunde aus der Kundenliste löschen; seine Bestellungen bleiben für Statistik und Ausbeute, aber ohne Name, Telefon, Mail und Notiz.
@@ -3005,6 +3005,9 @@ const lagerNr = o => { const m = String((o && o.lagerPlatz) || '').match(/\d+/);
 const lagerPlatzText = o => { const p = String(o.lagerPlatz || '').trim(); if (!p) return ''; return /^\d+$/.test(p) ? (o.lagerOrt === 'Kühlschrank' ? 'Fach ' : 'Kiste ') + p : p; };
 // Bezahlung (seit 1.9.7): abgeholt, aber noch nicht bezahlt → Erinnerung auf der Übersicht
 const zahlungOffen = o => !!o && (o.status || 'offen') === 'abgeholt' && !!o.zahlungOffen;
+// rote Metzgerkiste ausgeliehen (seit 3.7.31, Wunsch Nutzer 12.12.): Haken beim Abholen, bleibt bis „zurückgegeben“ – unabhängig von Status und Tier-Abschluss
+const roteKisteAus = o => !!o && !!o.name && !!o.roteKiste;
+const roteKisten = S => (S.bestellungen || []).filter(roteKisteAus).sort((a, b) => String(a.abgeholtAm || '').localeCompare(String(b.abgeholtAm || '')) || a.nr - b.nr);
 const offeneZahlungen = S => (S.bestellungen || []).filter(zahlungOffen).sort((a, b) => String(a.abgeholtAm || '').localeCompare(String(b.abgeholtAm || '')) || a.nr - b.nr);
 // Noch nicht abgeholt (seit 3.7.13, Wunsch Nutzer 28.11.): gepackte Bestellungen aller Tiere – auch aus dem Archiv –
 // bleiben sichtbar, bis sie abgeholt sind. Gelb nach x Tagen seit dem Packen (Einstellung abholGelbTage, Standard 3; kein Wochentag).
@@ -3207,7 +3210,7 @@ if (typeof module !== 'undefined') module.exports = {
   direktAbgeholt, autoStapel, kisteStellen, autoGepackt, autoGepacktSetzen, usRouladen, usRouladenSetzen, kistenOhnePlatz, autoSperrFelder, kommReihenfolge, umstellenUebernehmen, vakStandard, spaeterSetzen, spaeterOffen, spaeterArtikel, beimAbholenDazu, platzText, num, has, r1, r2, r3, roundUp, fmtNum, fmtIn, fmtKg, fmtEur, fmtDate, parseDate, todayISO, sameText,
   art, einheitForm, istOrgan, statSigNeu, teilBleibtEtwas, sonderAnpassen, ganzMehr, nameKey, bezugstermin, erfassungLuecken, statistikGrund, unvollstaendig, topfGemischt, innPickAbgleich, innOkUmschalten, ausbeuteArtikel, qty, sonderOf, specSum, sonderText, ganzArt, ganzStueckKg, ganzWunschFehlt, bugWunsch, bratenTeile, portionenOf, portionOf, vakArtikel, istVak,
   nichtVak, wadeKg, wadenJeTier, bestellungAufloesen, packParse, packGilt, PACK_GEMISCHT, nrVergeben, ohneFest, packListe, packTeilen, formUmzugAufraeumen, schaetzpreis, bestellText, einzelKg, formFehler, ordersOfTier, nextNr, tier, sgRechnung, yieldArt,
-  tierInfo, lagerVorschlag, lagerOrtText, lagerText, zahlungOffen, offeneZahlungen, statusSetzen, lagerNr, lagerPlatzText, anteilVon, teilZeilen, teilFehlmengen, fehlDetail, fehlKgText, teilVorschlag, bestellungTeilen, mengencheckTier, mengencheck, tierVorschlag, wartelistePassend, wartelistePruefung, tierUmbenennen, kundePflegen, kundenStat, kundenVorschlaege, bestellIndex, ANONYM, kundeLetzte, kundenFrist, inaktiveKunden, kundeAnonymisieren,
+  tierInfo, lagerVorschlag, lagerOrtText, lagerText, zahlungOffen, offeneZahlungen, roteKisteAus, roteKisten, statusSetzen, lagerNr, lagerPlatzText, anteilVon, teilZeilen, teilFehlmengen, fehlDetail, fehlKgText, teilVorschlag, bestellungTeilen, mengencheckTier, mengencheck, tierVorschlag, wartelistePassend, wartelistePruefung, tierUmbenennen, kundePflegen, kundenStat, kundenVorschlaege, bestellIndex, ANONYM, kundeLetzte, kundenFrist, inaktiveKunden, kundeAnonymisieren,
   mengenpruefung, metzgerauftrag, topfTier, topfAus, topfN, ordersOfTopf, tierAnzeige, kistenKontext, abschlussNamen, mengencheckT, TOPF_SEP, abholGruppe, kistenRows, kistenTiere, SONDERKISTE, kistenZuruecksetzen, kistenGewogenAnzahl, kistenCalc, tierAbschliessen,
   wadeFleisch, wadeWunsch, WADE_TEIL, gulAnteilVon, kommEntfernen, bestellungVerschieben, bugblattTrennen, BUGBLATT, kommissionierung, hackZettel, innereien, packliste, hofladenSummen, leererStand, bewegungsdatenLeeren, standPruefen,
   gewogenerWert, wertAktualisieren, werteAuffrischen, terminAbgearbeitet, terminAbgeschlossen, terminArchivBestellungen, terminNochOffen, terminNurNochAbholung, nochOffenText, abholGelbTage, gepacktSeitTagen, abholUeberfaellig, nichtAbgeholt, nochOffenNachAbschluss, archivTiereOffen, zusageText, zusageSetzen, sonderMetzger, terminZiele, zielTermin, zielVon, zielText, zielSetzen, passtAufZiel, terminAuto, naechsterTermin, terminFehlmengen, nrText, vorziehKandidaten, vorziehen, terminObergrenze,

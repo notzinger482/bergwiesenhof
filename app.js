@@ -1,7 +1,7 @@
 // Bestellsystem Bergwiesenhof – Oberfläche (Teil 1: Grundgerüst, Start, Bestellung, Listen)
 'use strict';
 
-const APP_VERSION = '3.7.30';
+const APP_VERSION = '3.7.31';
 let S = null;                 // Datenstand
 const ui = { acts: {}, ins: {}, formDirty: false, filter: { q: '', tier: '', status: '', archiv: false }, kfilter: '', tierWahl: '', ticks: {}, letzteNr: null };
 const $ = (s, el = document) => el.querySelector(s);
@@ -242,6 +242,15 @@ function viewStart() {
         <td class="r">${has(o.endbetrag) ? fmtEur(o.endbetrag) : `<span class="klein">ca.</span> ${fmtEur(schaetzpreis(S, o))}`}</td><td class="r"><button class="btn klein haupt" data-act="zbezahlt" data-nr="${o.nr}">bezahlt ✓</button></td></tr>`).join('')}
       </tbody></table></div></div>`;
   }
+  // Rote Metzgerkiste ausgeliehen (seit 3.7.31, Wunsch Nutzer 12.12.): wie „Bezahlung offen“, auch nach „Tier abschließen“
+  const rk = roteKisten(S);
+  if (rk.length) {
+    h += `<div class="karte kistekarte"><h3 style="margin-top:0">Rote Metzgerkiste ausgeliehen <span class="marke rot">${rk.length}</span></h3>
+      <div class="tabwrap"><table class="tab"><thead><tr><th class="r">Nr.</th><th>Name</th><th>Telefon</th><th>Tier</th><th>abgeholt am</th><th></th></tr></thead><tbody>
+      ${rk.map(o => `<tr class="klick" data-act="zbest" data-nr="${o.nr}"><td class="r fett">${nrText(o)}</td><td class="fett">${esc(o.name)}</td><td>${o.tel ? `<a href="tel:${esc(o.tel)}" data-act="anrufen">${esc(o.tel)}</a>` : ''}</td><td>${esc(tierAnzeige(S, o.tier))}</td><td>${o.abgeholtAm ? fmtDate(o.abgeholtAm) : ''}</td>
+        <td class="r"><button class="btn klein haupt" data-act="kistezurueck" data-nr="${o.nr}">zurückgegeben ✓</button></td></tr>`).join('')}
+      </tbody></table></div></div>`;
+  }
   if (S.bestellungen.length && (tage === null || tage >= (S.settings.sicherungUrl ? 3 : 7)))
     h += `<div class="hinweis zeile"><div class="platz"><b>Datensicherung:</b> ${tage === null ? 'Es gibt noch keine Sicherung.' : `Letzte Sicherung vor ${tage} Tagen.`} ${S.settings.sicherungUrl ? 'Die automatische Sicherung hat nicht geklappt' + (autoMeta.fehler ? ' (' + esc(autoMeta.fehler) + ')' : '') + '. Bitte ins WLAN gehen oder unter Einstellungen prüfen.' : 'Bitte zu Hause im WLAN eine Sicherung erstellen.'}</div><button class="btn haupt" data-act="sichern">Jetzt sichern</button></div>`;
   if (!sicherungPw) h += `<div class="hinweis zeile"><div class="platz"><b>Sicherungs-Passwort fehlt:</b> Sicherungen werden jetzt verschlüsselt. Bis ein Passwort festgelegt ist, wird nichts gesichert.</div><a class="btn haupt" href="#/einstellungen/daten">Passwort festlegen</a></div>`;
@@ -299,6 +308,11 @@ function viewStart() {
     const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return;
     if (!(await frage('Bezahlt', `Nr. ${nrText(o)} – <b>${esc(o.name)}</b>${has(o.endbetrag) ? ' (' + fmtEur(o.endbetrag) + ')' : ''} als bezahlt markieren?`, 'Bezahlt ✓', 'Abbrechen'))) return;
     o.zahlungOffen = false; speichern(); meldung(`Nr. ${nrText(o)}: bezahlt.`); render();
+  };
+  ui.acts.kistezurueck = async el => {
+    const o = S.bestellungen.find(x => x.nr === +el.dataset.nr); if (!o) return;
+    if (!(await frage('Kiste zurück', `Nr. ${nrText(o)} – <b>${esc(o.name)}</b>: rote Metzgerkiste zurückgegeben?`, 'Zurückgegeben ✓', 'Abbrechen'))) return;
+    delete o.roteKiste; speichern(); meldung(`Nr. ${nrText(o)}: rote Kiste zurück.`); render();
   };
 }
 // Zusagen Schlachter/Metzger eines Abholtermins (seit 3.5.3)
@@ -411,7 +425,7 @@ function viewBestellung(nr, q, vorlage) {
   const letzte = !nr && o.name ? letzteBestellungVon(o.name) : null;
   inhalt().innerHTML = `
   <div class="zeile" style="margin-bottom:10px"><h1 class="platz" style="margin:0;white-space:nowrap">${nr ? `Bestellung Nr. ${nrText(o)}` : 'Neue Bestellung'}</h1>
-    ${nr ? `${o.lagerOrt ? `<span class="marke blau" style="font-size:15px;padding:6px 12px">${esc(lagerText(o))}</span>` : ''}<button class="btn" data-act="lager">Lagerplatz …</button><select class="feld" style="width:auto" data-in="kopf" data-f="status">${['offen', 'gepackt', 'abgeholt'].map(s => opt(s, s, (o.status || 'offen') === s)).join('')}</select><label class="check zahlcheck" id="zahlbox" style="${(o.status || 'offen') === 'abgeholt' ? '' : 'display:none'}"><input type="checkbox" id="zahloffen"${o.zahlungOffen ? ' checked' : ''}> Bezahlung offen</label>
+    ${nr ? `${o.lagerOrt ? `<span class="marke blau" style="font-size:15px;padding:6px 12px">${esc(lagerText(o))}</span>` : ''}<button class="btn" data-act="lager">Lagerplatz …</button><select class="feld" style="width:auto" data-in="kopf" data-f="status">${['offen', 'gepackt', 'abgeholt'].map(s => opt(s, s, (o.status || 'offen') === s)).join('')}</select><label class="check zahlcheck" id="zahlbox" style="${(o.status || 'offen') === 'abgeholt' ? '' : 'display:none'}"><input type="checkbox" id="zahloffen"${o.zahlungOffen ? ' checked' : ''}> Bezahlung offen</label><label class="check zahlcheck" id="kistebox" style="${(o.status || 'offen') === 'abgeholt' ? '' : 'display:none'}"><input type="checkbox" id="rotekiste"${o.roteKiste ? ' checked' : ''}> rote Kiste ausgeliehen</label>
     <button class="btn" data-act="teilen">Teilen …</button><button class="btn rot" data-act="loeschen">Löschen</button>` : ''}
     ${ui.letzteNr && !nr ? `<a class="btn klein" href="#/bestellung/${ui.letzteNr}">Zuletzt: Nr. ${esc(nrText(S.bestellungen.find(x => x.nr === ui.letzteNr) || { nr: ui.letzteNr }))} öffnen</a>` : ''}</div>
   <div id="fehler"></div>
@@ -528,7 +542,7 @@ function viewBestellung(nr, q, vorlage) {
     if (f === 'tier' && String(v).startsWith('termin:')) { o.termin = v.slice(7); v = 'Warteliste'; } else if (f === 'tier') delete o.termin;
     o[f] = v; ui.formDirty = true;
     if (f === 'tier') delete o.ueberbelegt;
-    if (f === 'status') { const zb = $('#zahlbox'); if (zb) zb.style.display = v === 'abgeholt' ? '' : 'none'; }
+    if (f === 'status') { for (const id of ['#zahlbox', '#kistebox']) { const zb = $(id); if (zb) zb.style.display = v === 'abgeholt' ? '' : 'none'; } }
     if (f === 'name') {
       const k = S.kunden.find(x => sameText(x.name, v));
       if (k) { if (!o.tel && k.tel) { o.tel = k.tel; $('[data-f=tel]').value = k.tel; } if (!o.mail && k.mail) { o.mail = k.mail; $('[data-f=mail]').value = k.mail; } }
@@ -661,7 +675,7 @@ function viewBestellung(nr, q, vorlage) {
   ui.acts.speichern = () => bestellungSpeichern(o);
   // seit 3.7.26: Drucken – Ungespeichertes wird vorher gespeichert (sonst stünde auf dem Zettel nicht, was im Formular steht)
   ui.acts.bestDruck = async () => { if ((ui.formDirty || !o.nr) && !(await bestellungSpeichern(o))) return; docDrucken(docBestellung(o)); };
-  { const zc = $('#zahloffen'); if (zc) zc.addEventListener('change', () => { ui.formDirty = true; }); }
+  for (const id of ['#zahloffen', '#rotekiste']) { const zc = $(id); if (zc) zc.addEventListener('change', () => { ui.formDirty = true; }); }
   ui.acts.ueberbelegen = el => { if (el.dataset.w === '1') o.ueberbelegt = true; else delete o.ueberbelegt; ui.formDirty = true; aktualisieren(); meldung(el.dataset.w === '1' ? 'Als bewusst überbelegt markiert – bitte speichern.' : 'Überbelegung aufgehoben – bitte speichern.'); };
   // Auf die verfügbare Menge kürzen (nur im Formular – erst „Speichern“ übernimmt es)
   ui.acts.kuerzen = () => {
@@ -826,7 +840,8 @@ async function bestellungSpeichern(o) {
   // bewusst überbelegt: gilt nur für das Tier, bei dem es entschieden wurde, und nur solange es nicht reicht
   if (o.ueberbelegt) { const fdS = passtAufZiel(S, o, zielVon(o)); if (!fdS || fdS.ok) delete o.ueberbelegt; }
   // Bezahlung: nur bei „abgeholt“ (Haken „Bezahlung offen“ im Formular)
-  if ((o.status || 'offen') === 'abgeholt') { o.abgeholtAm = o.abgeholtAm || todayISO(); const zc = $('#zahloffen'); if (zc) o.zahlungOffen = zc.checked; }
+  if ((o.status || 'offen') === 'abgeholt') { o.abgeholtAm = o.abgeholtAm || todayISO(); const zc = $('#zahloffen'); if (zc) o.zahlungOffen = zc.checked;
+    const rc = $('#rotekiste'); if (rc) { if (rc.checked) o.roteKiste = true; else delete o.roteKiste; } } // seit 3.7.31: rote Metzgerkiste auch im Formular
   else { delete o.abgeholtAm; delete o.zahlungOffen; }
   // zurück auf „offen“: Lagerplatz wie in der Packliste löschen (seit 3.4.1, vorher blieb er stehen)
   if ((o.status || 'offen') === 'offen') { o.lagerOrt = ''; o.lagerPlatz = ''; o.gepacktAm = null; delete o.fehltBeimPacken; }
